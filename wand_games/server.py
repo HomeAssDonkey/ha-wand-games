@@ -1,21 +1,36 @@
-"""Wand Games: listens for wand casts in Home Assistant and shows them on a web page."""
+"""Wand Games: listens to wands in Home Assistant and runs games on a web page."""
 
 import asyncio
+import itertools
 import json
 import logging
 import os
 from pathlib import Path
 
-from aiohttp import ClientError, ClientSession, web
+from aiohttp import ClientError, ClientSession, ClientTimeout, web
+
+import ink
+import practice
 
 HA_URL = os.environ.get("HA_WS_URL", "ws://supervisor/core/websocket")
+API_URL = os.environ.get("HA_API_URL", "http://supervisor/core/api")
 HA_TOKEN = os.environ.get("SUPERVISOR_TOKEN", "")
 PORT = int(os.environ.get("PORT", "8098"))
+OPTIONS_FILE = Path(os.environ.get("OPTIONS_FILE", "/data/options.json"))
 WEB = Path(__file__).parent / "web"
 RETRY_SECONDS = 5
 KEEPALIVE_SECONDS = 15
 CAST_TYPES = {"recognized", "not_recognized"}
 CAST_SUFFIX = "_cast_result"
+LONGEST_CAST_SECONDS = 40
+SHAPE_SIZE = 80  # Longest side of the shapes in shapes.json.
+USUAL_DRAWING = 240  # Longest side of a usual drawing, in millimeters.
+DEFAULTS = {"names": [], "tries": 3, "seconds_per_try": 20, "skip_with_line": True, "wand_effects": True}
+COLORS = {
+    "white": (255, 255, 255), "red": (255, 0, 0), "green": (0, 255, 0), "blue": (0, 0, 255),
+    "yellow": (255, 255, 0), "cyan": (0, 255, 255), "magenta": (255, 0, 255),
+    "orange": (255, 165, 0), "purple": (128, 0, 128),
+}  # fmt: skip
 
 log = logging.getLogger("wand_games")
 
@@ -29,11 +44,6 @@ def is_wand(state):
     )
 
 
-def connected_id(cast_id):
-    """The binary sensor that says whether the wand behind a cast entity is connected."""
-    return "binary_sensor." + cast_id.removeprefix("event.").removesuffix(CAST_SUFFIX) + "_connected"
-
-
 def wand_name(state):
     """The wand's own name: "Wand 1 - Wand Cast result" becomes "Wand 1"."""
     name = state["attributes"].get("friendly_name") or state["entity_id"]
@@ -44,77 +54,223 @@ def wand_name(state):
     return name.strip(" -") or state["entity_id"]
 
 
-class Hub:
-    """Holds what the screens show and tells every open screen when it changes."""
+class Wand:
+    def __init__(self, number, state, names):
+        self.id = f"w{number}"
+        self.base = state["entity_id"].removeprefix("event.").removesuffix(CAST_SUFFIX)
+        own = wand_name(state)
+        self.name = names.get(own.casefold(), own)
+        self.stamp = state["state"]
+        self.connected = False
+        self.color = COLORS["white"]
+        self.buttons = [False] * 4
+        self.scale = USUAL_DRAWING / SHAPE_SIZE  # Millimeters for each unit of a shape.
+        self.size = 0.0  # Longest side of the last drawing.
+        self.drawing = None  # The task that follows a cast.
 
-    def __init__(self):
+    @property
+    def pressed(self):
+        return all(self.buttons)
+
+    def update(self, state):
+        """Take in the state of one of the wand's other entities. True if a screen should change."""
+        entity_id, value = state["entity_id"], state["state"]
+        if entity_id == f"binary_sensor.{self.base}_connected":
+            before, self.connected = self.connected, value == "on"
+            if not self.connected:
+                self.buttons = [False] * 4
+            return before != self.connected
+        if entity_id == f"select.{self.base}_casting_led_color":
+            before, self.color = self.color, COLORS.get(value.lower(), self.color)
+            return before != self.color
+        for number in range(4):
+            if entity_id == f"binary_sensor.{self.base}_button_{number + 1}":
+                self.buttons[number] = value == "on"
+        return False
+
+    def public(self):
+        return {"id": self.id, "name": self.name, "color": self.color,
+                "connected": self.connected, "scale": round(self.scale, 3)}
+
+
+class Hub:
+    """Knows the wands and the game, and tells every open screen what changes."""
+
+    def __init__(self, options, shapes):
+        self.options = options
+        self.names = {n["wand"].strip().casefold(): n["name"].strip() for n in options["names"]}
         self.online = False
         self.wands = {}
-        self.last = None
-        self.casts = 0
+        self.view = {"phase": "idle"}
         self.screens = set()
+        self.requests = asyncio.Queue()
+        self.session = None
+        self.game = practice.Practice(self, shapes, options)
+
+    # What the screens show
 
     def snapshot(self):
-        return {
-            "online": self.online,
-            "wands": [{"name": w["name"], "connected": w["connected"]} for w in self.wands.values()],
-            "last": self.last,
-        }
+        return {"type": "state", "online": self.online, "view": self.view,
+                "wands": [w.public() for w in self.wands.values()]}
+
+    def send(self, message):
+        text = json.dumps(message, separators=(",", ":"))
+        for queue in self.screens:
+            if queue.full():  # A screen that can't keep up starts over from the current picture.
+                while not queue.empty():
+                    queue.get_nowait()
+                queue.put_nowait(json.dumps(self.snapshot()))
+            queue.put_nowait(text)
 
     def publish(self):
-        text = json.dumps(self.snapshot())
-        for queue in self.screens:
-            if queue.full():
-                queue.get_nowait()  # Only the newest picture matters.
-            queue.put_nowait(text)
+        self.send(self.snapshot())
 
     def set_online(self, online):
         self.online = online
         self.publish()
 
+    # What the game can do
+
+    def _by_id(self, wand_id):
+        return next((w for w in self.wands.values() if w.id == wand_id), None)
+
+    def connected(self):
+        return [w.id for w in self.wands.values() if w.connected]
+
+    def drawing(self, wand_id):
+        wand = self._by_id(wand_id)
+        return bool(wand and wand.pressed)
+
+    def show(self, view):
+        self.view = view
+        self.publish()
+
+    def learn_size(self, wand_id, _spell):
+        """Fit the wand's next drawing to the example, going by this good one."""
+        wand = self._by_id(wand_id)
+        if wand and wand.size > 60:
+            fits = min(8.0, max(1.2, wand.size / SHAPE_SIZE))
+            wand.scale += (fits - wand.scale) / 2
+            self.publish()
+
+    def effect(self, wand_id, name):
+        """Play a light effect on the wand itself."""
+        wand = self._by_id(wand_id)
+        if wand and self.options["wand_effects"]:
+            commands = turn_lights(wand.color) if name == "turn" else win_lights()
+            self.requests.put_nowait({
+                "type": "call_service", "domain": "magic_caster_wand", "service": "send_macro",
+                "service_data": {"commands": commands},
+                "target": {"entity_id": f"sensor.{wand.base}_spell"},
+            })  # fmt: skip
+
+    # What Home Assistant tells us
+
     def load(self, states):
-        by_id = {s["entity_id"]: s for s in states}
-        self.wands = {
-            s["entity_id"]: {
-                "name": wand_name(s),
-                "connected": by_id.get(connected_id(s["entity_id"]), {}).get("state") == "on",
-                "stamp": s["state"],
-            }
-            for s in sorted(states, key=lambda s: s["entity_id"])
-            if is_wand(s)
-        }
+        for state in sorted(states, key=lambda s: s["entity_id"]):
+            if is_wand(state):
+                known = self.wands.get(state["entity_id"])
+                if known:
+                    known.stamp = state["state"]
+                else:
+                    self.wands[state["entity_id"]] = Wand(len(self.wands) + 1, state, self.names)
+        for state in states:
+            for wand in self.wands.values():
+                wand.update(state)
         self.online = True
         self.publish()
 
     def state_changed(self, state):
-        entity_id = state["entity_id"]
         if is_wand(state):
-            self._cast(entity_id, state)
+            self._cast(state)
             return
-        for cast_id, wand in self.wands.items():
-            if entity_id == connected_id(cast_id):
-                connected = state["state"] == "on"
-                if connected != wand["connected"]:
-                    wand["connected"] = connected
-                    self.publish()
-                return
+        for wand in self.wands.values():
+            if wand.update(state):
+                self.publish()
+            if wand.pressed and wand.drawing is None:
+                wand.drawing = asyncio.create_task(self._follow(wand))
 
-    def _cast(self, entity_id, state):
-        wand = self.wands.get(entity_id)
+    def _cast(self, state):
+        wand = self.wands.get(state["entity_id"])
         if wand is None:  # A wand added while the app is running.
-            self.wands[entity_id] = {"name": wand_name(state), "connected": True, "stamp": state["state"]}
+            wand = self.wands[state["entity_id"]] = Wand(len(self.wands) + 1, state, self.names)
+            wand.connected = True
             self.publish()
             return
         stamp = state["state"]
-        if stamp in ("unavailable", "unknown") or stamp == wand["stamp"]:
+        if stamp in ("unavailable", "unknown") or stamp == wand.stamp:
             return  # Not a new cast.
-        wand["stamp"] = stamp
+        wand.stamp = stamp
         spell = None
         if state["attributes"].get("event_type") == "recognized":
-            spell = str(state["attributes"].get("spell") or "").replace("_", " ").title() or None
-        self.casts += 1
-        self.last = {"id": self.casts, "wand": wand["name"], "spell": spell}
-        self.publish()
+            spell = str(state["attributes"].get("spell") or "").lower().replace(" ", "_") or None
+        self.send({"type": "cast", "wand": wand.id, "title": practice.title(spell) if spell else None})
+        self.game.cast(wand.id, spell)
+
+    async def _follow(self, wand):
+        """Send the wand's drawing to the screens while its grip is held."""
+        self.send({"type": "ink", "wand": wand.id, "new": True, "points": [[0, 0]]})
+        pen = ink.Pen()
+        try:
+            async with asyncio.timeout(LONGEST_CAST_SECONDS):
+                held = True
+                while held:
+                    held = wand.pressed  # One more picture after the release has the whole line.
+                    picture = await self._picture(wand)
+                    if picture is None:
+                        await asyncio.sleep(0.2)
+                        continue
+                    points = await asyncio.to_thread(pen.read, picture)
+                    if points:
+                        self.send({"type": "ink", "wand": wand.id, "points": points})
+        except TimeoutError:
+            pass
+        except Exception:
+            log.exception("Couldn't follow a drawing")
+        finally:
+            wand.size = pen.size()
+            wand.drawing = None
+            self.send({"type": "ink", "wand": wand.id, "done": True})
+
+    async def _picture(self, wand):
+        try:
+            async with self.session.get(
+                f"{API_URL}/camera_proxy/camera.{wand.base}_spell_canvas",
+                headers={"Authorization": f"Bearer {HA_TOKEN}"}, timeout=ClientTimeout(total=5),
+            ) as response:
+                if response.status == 200:
+                    return await response.read()
+                log.warning("No drawing from a wand: Home Assistant answered %s", response.status)
+        except (ClientError, TimeoutError) as err:
+            log.warning("No drawing from a wand: %s", err or "no answer in time")
+        return None
+
+
+def light(group, color, fade):
+    return {"changeled": {"group": group, "rgb": list(color), "duration": fade}}
+
+
+def turn_lights(color):
+    """The wand's color runs up from the handle, then the body stays lit."""
+    off, groups = (0, 0, 0), ["POMMEL", "MID_LOWER", "MID_UPPER", "TIP"]
+    steps = ["clear", {"set_loops": 3}]
+    for before, group in zip([None, *groups], groups, strict=False):
+        steps.append(light(group, color, 80))
+        if before:
+            steps.append(light(before, off, 150))
+        steps.append({"delay": 100})
+    return [*steps, light("TIP", off, 150), {"delay": 150}, "loop", *(light(g, color, 300) for g in groups[:3])]
+
+
+def win_lights():
+    """A quick rainbow along the whole wand."""
+    rainbow = [(255, 0, 0), (255, 200, 0), (0, 255, 0), (0, 80, 255)]
+    steps = [{"delay": 300}, {"set_loops": 2}]
+    for shift in range(3):
+        for place, group in enumerate(["POMMEL", "MID_LOWER", "MID_UPPER", "TIP"]):
+            steps.append(light(group, rainbow[(place - shift) % 4], 100))
+        steps.append({"delay": 170})
+    return [*steps, "loop", "clear"]
 
 
 async def listen(hub, session):
@@ -127,22 +283,36 @@ async def listen(hub, session):
         # Subscribe first, so nothing is missed between the two answers.
         await ws.send_json({"id": 1, "type": "subscribe_events", "event_type": "state_changed"})
         await ws.send_json({"id": 2, "type": "get_states"})
-        async for message in ws:
-            data = message.json()
-            if data["type"] == "result":
-                if not data["success"]:
-                    raise PermissionError(f"Home Assistant refused a request: {data['error']['message']}")
-                if data["id"] == 2:
-                    hub.load(data["result"])
-                    log.info("Connected to Home Assistant, %d wands found", len(hub.wands))
-            elif data["type"] == "event" and hub.online:
-                state = data["event"]["data"]["new_state"]
-                if state:
-                    hub.state_changed(state)
+        while not hub.requests.empty():
+            hub.requests.get_nowait()
+
+        async def send_requests():
+            for number in itertools.count(3):
+                await ws.send_json({"id": number, **await hub.requests.get()})
+
+        sender = asyncio.create_task(send_requests())
+        try:
+            async for message in ws:
+                data = message.json()
+                if data["type"] == "result":
+                    if not data["success"]:
+                        if data["id"] < 3:
+                            raise PermissionError(f"Home Assistant refused a request: {data['error']['message']}")
+                        log.warning("A wand's light effect failed: %s", data["error"]["message"])
+                    elif data["id"] == 2:
+                        hub.load(data["result"])
+                        log.info("Connected to Home Assistant, %d wands found", len(hub.wands))
+                elif data["type"] == "event" and hub.online:
+                    state = data["event"]["data"]["new_state"]
+                    if state:
+                        hub.state_changed(state)
+        finally:
+            sender.cancel()
 
 
 async def keep_listening(hub):
     async with ClientSession() as session:
+        hub.session = session
         while True:
             try:
                 await listen(hub, session)
@@ -162,13 +332,13 @@ async def health(request):
 
 
 async def events(request):
-    """Server-sent events: the current picture now, then again at every change."""
+    """Server-sent events: the current picture now, then every change."""
     hub = request.app[HUB]
     response = web.StreamResponse(
         headers={"Content-Type": "text/event-stream", "Cache-Control": "no-cache", "X-Accel-Buffering": "no"}
     )
     await response.prepare(request)
-    queue = asyncio.Queue(maxsize=1)
+    queue = asyncio.Queue(maxsize=200)
     queue.put_nowait(json.dumps(hub.snapshot()))
     hub.screens.add(queue)
     try:
@@ -188,18 +358,28 @@ async def events(request):
 HUB = web.AppKey("hub", Hub)
 
 
+def read_options():
+    try:
+        return DEFAULTS | json.loads(OPTIONS_FILE.read_text())
+    except FileNotFoundError:
+        return dict(DEFAULTS)
+
+
 def make_app():
     app = web.Application()
-    app[HUB] = Hub()
+    hub = app[HUB] = Hub(read_options(), json.loads((WEB / "shapes.json").read_text()))
     app.router.add_get("/", page)
     app.router.add_get("/events", events)
     app.router.add_get("/health", health)
+    app.router.add_static("/web", WEB)
 
-    async def background(app):
-        task = asyncio.create_task(keep_listening(app[HUB]))
+    async def background(_app):
+        tasks = [asyncio.create_task(keep_listening(hub)), asyncio.create_task(hub.game.run())]
         yield
-        task.cancel()
-        await asyncio.gather(task, return_exceptions=True)
+        tasks += [w.drawing for w in hub.wands.values() if w.drawing]
+        for task in tasks:
+            task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
 
     app.cleanup_ctx.append(background)
     return app
