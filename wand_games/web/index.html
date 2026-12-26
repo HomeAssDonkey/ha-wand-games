@@ -12,13 +12,23 @@
 <header>
   <h1 id="title">Wand Games</h1>
 </header>
+<div id="left-spell" class="side" hidden><b></b><strong></strong><p></p></div>
+<div id="right-spell" class="side" hidden><b></b><strong></strong><p></p></div>
+<div id="banner" hidden>
+  <div>
+    <p id="champion"></p>
+    <p>is triumphant!</p>
+  </div>
+</div>
 <footer>
+  <p id="duel" hidden><b id="left"></b><i>versus</i><b id="right"></b></p>
   <p id="turn"></p>
-  <p id="note" role="status">Connecting...</p>
+  <p id="note" role="status">Weaving the enchantment...</p>
   <p id="tries" aria-hidden="true"></p>
   <ul id="wands"></ul>
 </footer>
 <script src="web/scenery.js"></script>
+<script src="web/duel.js"></script>
 <script src="web/magic.js"></script>
 <script src="web/main.js"></script>
 </body>

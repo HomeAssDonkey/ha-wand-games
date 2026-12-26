@@ -2,7 +2,13 @@
 
 A Home Assistant app that turns Magic Caster Wands into games on a TV or any browser.
 
-**What it does now:** Practice mode. It shows a spell, traces the motion with a small light, and gives every wand a turn at drawing it in glowing ink. More games are planned.
+**The games:**
+
+- **Practice** shows a spell, traces the motion with a small light, and gives every wand a turn at drawing it in glowing ink.
+- **Battle** is a duel. Two wands race to cast the same spell, and beams of fire, frost or lightning push each other across the screen.
+- **Blitz** is a faster duel. Each side has its own spells, and the next one comes up as soon as the last one is cast.
+
+More games are planned.
 
 ## What you need
 
