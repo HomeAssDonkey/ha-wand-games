@@ -1,0 +1,22 @@
+name: Wand Games
+version: "0.1.0"
+slug: wand_games
+description: Games for Magic Caster Wands, shown on a TV or any browser
+url: https://github.com/HomeAssDonkey/ha-wand-games
+startup: application
+boot: auto
+arch:
+  - amd64
+  - aarch64
+homeassistant_api: true
+ingress: true
+ingress_port: 8098
+ingress_stream: true
+panel_icon: mdi:magic-staff
+panel_title: Wand Games
+ports:
+  8098/tcp: 8098
+ports_description:
+  8098/tcp: Game screen for TVs and other browsers (view only, no login)
+options: {}
+schema: {}
