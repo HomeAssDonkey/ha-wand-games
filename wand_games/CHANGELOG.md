@@ -2,6 +2,16 @@
 
 Newest first.
 
+## 0.3.0
+
+- **Battle mode.** The first two wands to cast a spell duel. A spell comes up, and the first to cast it wins the round and grows a beam of fire, frost or lightning from their side. When the beams meet they clash in a mix of both colors, and each win pushes the other back. Reach the far side to win, and your name goes up on a banner.
+- **Blitz mode.** Both players cast at once, each with their own spell on their own side. Every good cast moves your beam and brings up a new spell, so the fastest caster wins.
+- **More light on the wands.** A good spell shoots up the wand in its own color, a failed one flashes red three times, and the winner of a battle gets a long rainbow and a buzz.
+- **Every word on the screen now sounds the part.** The games are The Practice Hall, Wizards' Duel and Spellstorm. The settings and these notes stay in plain words.
+- **Choose the game** with the new `start_with` setting, or from an automation with the `wand_games_command` event (see the documentation).
+- **New settings:** `start_with`, `battle_steps` and `battle_seconds`.
+  After updating: reload any screen that shows the app.
+
 ## 0.2.0
 
 - **Practice mode.** The app shows a random spell and every connected wand gets a turn at it, with three tries. A straight-line spell skips the turn. Casting any spell starts it, and it stops after a round where nobody casts.

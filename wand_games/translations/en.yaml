@@ -2,17 +2,26 @@ configuration:
   names:
     name: Names
     description: Names to show instead of the wands' own, such as the players' names.
+  start_with:
+    name: Start with
+    description: The game that is on when the app starts.
   tries:
     name: Tries
-    description: How many tries each turn has.
+    description: How many tries each Practice turn has.
   seconds_per_try:
     name: Seconds per try
-    description: How long to wait for a cast.
+    description: How long Practice waits for a cast.
   skip_with_line:
     name: Skip with a straight line
-    description: Casting any straight-line spell skips the turn.
+    description: Casting any straight-line spell skips the turn in Practice, or swaps your spell in Blitz.
+  battle_steps:
+    name: Battle size
+    description: How many rounds it takes one beam to cross the whole screen.
+  battle_seconds:
+    name: Seconds per battle round
+    description: How long a round lasts if nobody casts the spell.
   wand_effects:
     name: Light effects on the wands
-    description: The wand lights up when its turn begins and after a good cast.
+    description: The wand lights up for its turn, for good and failed spells, and for winning a battle.
 network:
   8098/tcp: Game screen for TVs and other browsers (view only, no login)

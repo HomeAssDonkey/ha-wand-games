@@ -5,12 +5,15 @@ import itertools
 import json
 import logging
 import os
+import time
 from pathlib import Path
 
 from aiohttp import ClientError, ClientSession, ClientTimeout, web
 
+import battle
 import ink
 import practice
+from game import title
 
 HA_URL = os.environ.get("HA_WS_URL", "ws://supervisor/core/websocket")
 API_URL = os.environ.get("HA_API_URL", "http://supervisor/core/api")
@@ -25,7 +28,10 @@ CAST_SUFFIX = "_cast_result"
 LONGEST_CAST_SECONDS = 40
 SHAPE_SIZE = 80  # Longest side of the shapes in shapes.json.
 USUAL_DRAWING = 240  # Longest side of a usual drawing, in millimeters.
-DEFAULTS = {"names": [], "tries": 3, "seconds_per_try": 20, "skip_with_line": True, "wand_effects": True}
+DEFAULTS = {"names": [], "tries": 3, "seconds_per_try": 20, "skip_with_line": True, "wand_effects": True,
+            "start_with": "practice", "battle_steps": 5, "battle_seconds": 30}
+GAMES = {game.name: game for game in (practice.Practice, battle.Battle, battle.Blitz)}
+COMMAND_EVENT = "wand_games_command"
 COLORS = {
     "white": (255, 255, 255), "red": (255, 0, 0), "green": (0, 255, 0), "blue": (0, 0, 255),
     "yellow": (255, 255, 0), "cyan": (0, 255, 255), "magenta": (255, 0, 255),
@@ -67,6 +73,7 @@ class Wand:
         self.scale = USUAL_DRAWING / SHAPE_SIZE  # Millimeters for each unit of a shape.
         self.size = 0.0  # Longest side of the last drawing.
         self.drawing = None  # The task that follows a cast.
+        self.released = 0.0  # When the grip was last let go.
 
     @property
     def pressed(self):
@@ -85,7 +92,10 @@ class Wand:
             return before != self.color
         for number in range(4):
             if entity_id == f"binary_sensor.{self.base}_button_{number + 1}":
+                before = self.pressed
                 self.buttons[number] = value == "on"
+                if before and not self.pressed:
+                    self.released = time.monotonic()
         return False
 
     def public(self):
@@ -101,11 +111,45 @@ class Hub:
         self.names = {n["wand"].strip().casefold(): n["name"].strip() for n in options["names"]}
         self.online = False
         self.wands = {}
-        self.view = {"phase": "idle"}
+        self.view = {"game": options["start_with"], "phase": "idle"}
         self.screens = set()
         self.requests = asyncio.Queue()
         self.session = None
-        self.game = practice.Practice(self, shapes, options)
+        self.shapes = shapes
+        self.game = None
+        self.playing = None  # The task that runs the game.
+
+    # Which game is on
+
+    def play(self, name):
+        self.stop()
+        self.game = GAMES[name](self, self.shapes, self.options)
+        self.playing = asyncio.create_task(self.game.run())
+        self.playing.add_done_callback(self._game_ended)
+        log.info("Playing %s", name)
+
+    def stop(self):
+        if self.playing:
+            self.playing.cancel()
+
+    def _game_ended(self, task):
+        if not task.cancelled() and task.exception():
+            log.error("The game stopped", exc_info=task.exception())
+            asyncio.get_running_loop().call_later(5, self._restart, task)
+
+    def _restart(self, task):
+        if self.playing is task:
+            self.play(self.game.name)
+
+    def command(self, data):
+        """An automation asked for something."""
+        names = list(GAMES)
+        if data.get("game") in GAMES:
+            self.play(data["game"])
+        elif data.get("game") == "next":
+            self.play(names[(names.index(self.game.name) + 1) % len(names)])
+        else:
+            log.warning("Unknown command: %s", data)
 
     # What the screens show
 
@@ -141,6 +185,10 @@ class Hub:
         wand = self._by_id(wand_id)
         return bool(wand and wand.pressed)
 
+    def released(self, wand_id):
+        wand = self._by_id(wand_id)
+        return wand.released if wand else 0.0
+
     def show(self, view):
         self.view = view
         self.publish()
@@ -157,7 +205,7 @@ class Hub:
         """Play a light effect on the wand itself."""
         wand = self._by_id(wand_id)
         if wand and self.options["wand_effects"]:
-            commands = turn_lights(wand.color) if name == "turn" else win_lights()
+            commands = EFFECTS[name](wand.color)
             self.requests.put_nowait({
                 "type": "call_service", "domain": "magic_caster_wand", "service": "send_macro",
                 "service_data": {"commands": commands},
@@ -204,7 +252,7 @@ class Hub:
         spell = None
         if state["attributes"].get("event_type") == "recognized":
             spell = str(state["attributes"].get("spell") or "").lower().replace(" ", "_") or None
-        self.send({"type": "cast", "wand": wand.id, "title": practice.title(spell) if spell else None})
+        self.send({"type": "cast", "wand": wand.id, "title": title(spell) if spell else None})
         self.game.cast(wand.id, spell)
 
     async def _follow(self, wand):
@@ -250,27 +298,62 @@ def light(group, color, fade):
     return {"changeled": {"group": group, "rgb": list(color), "duration": fade}}
 
 
+GROUPS = ["POMMEL", "MID_LOWER", "MID_UPPER", "TIP"]
+OFF, WHITE, RED = (0, 0, 0), (255, 255, 255), (255, 0, 0)
+
+
+def whole(color, duration):
+    return [light(group, color, duration) for group in GROUPS]
+
+
+def body(color):
+    return [light(group, color, 300) for group in GROUPS[:3]]
+
+
 def turn_lights(color):
     """The wand's color runs up from the handle, then the body stays lit."""
-    off, groups = (0, 0, 0), ["POMMEL", "MID_LOWER", "MID_UPPER", "TIP"]
     steps = ["clear", {"set_loops": 3}]
-    for before, group in zip([None, *groups], groups, strict=False):
+    for before, group in zip([None, *GROUPS], GROUPS, strict=False):
         steps.append(light(group, color, 80))
         if before:
-            steps.append(light(before, off, 150))
+            steps.append(light(before, OFF, 150))
         steps.append({"delay": 100})
-    return [*steps, light("TIP", off, 150), {"delay": 150}, "loop", *(light(g, color, 300) for g in groups[:3])]
+    return [*steps, light("TIP", OFF, 150), {"delay": 150}, "loop", *body(color)]
 
 
-def win_lights():
-    """A quick rainbow along the whole wand."""
+def good_lights(color):
+    """A good spell: the color shoots up the wand, bursts white and fades out."""
+    steps = [{"delay": 200}, "clear"]
+    for group in GROUPS:
+        steps += [light(group, color, 60), {"delay": 80}]
+    steps += [*whole(WHITE, 60), {"delay": 140}, *whole(color, 200), {"delay": 450}]
+    return [*steps, *whole(OFF, 500), {"delay": 500}, "clear"]
+
+
+def miss_lights(color=None):
+    """A failed spell: three quick red flashes. With a color, the body lights up again after."""
+    steps = [{"delay": 200}, {"set_loops": 3}, *whole(RED, 40), {"delay": 170}, *whole(OFF, 40), {"delay": 170}, "loop"]
+    return [*steps, *(body(color) if color else ["clear"])]
+
+
+def champion_lights(color):
+    """The winner: a long rainbow along the whole wand, a buzz, then flashes of white and its own color."""
     rainbow = [(255, 0, 0), (255, 200, 0), (0, 255, 0), (0, 80, 255)]
-    steps = [{"delay": 300}, {"set_loops": 2}]
-    for shift in range(3):
-        for place, group in enumerate(["POMMEL", "MID_LOWER", "MID_UPPER", "TIP"]):
-            steps.append(light(group, rainbow[(place - shift) % 4], 100))
-        steps.append({"delay": 170})
-    return [*steps, "loop", "clear"]
+    steps = ["clear", {"buzz": 500}, {"set_loops": 5}]
+    for shift in range(4):
+        steps += [light(group, rainbow[(place - shift) % 4], 90) for place, group in enumerate(GROUPS)]
+        steps.append({"delay": 130})
+    steps += ["loop", {"set_loops": 3}, *whole(WHITE, 100), {"delay": 200}, *whole(color, 250), {"delay": 350}, "loop"]
+    return [*steps, *whole(OFF, 800), {"delay": 800}, "clear"]
+
+
+EFFECTS = {
+    "turn": turn_lights,
+    "good": good_lights,
+    "miss": lambda color: miss_lights(),
+    "miss, try again": miss_lights,
+    "champion": champion_lights,
+}
 
 
 async def listen(hub, session):
@@ -283,11 +366,12 @@ async def listen(hub, session):
         # Subscribe first, so nothing is missed between the two answers.
         await ws.send_json({"id": 1, "type": "subscribe_events", "event_type": "state_changed"})
         await ws.send_json({"id": 2, "type": "get_states"})
+        await ws.send_json({"id": 3, "type": "subscribe_events", "event_type": COMMAND_EVENT})
         while not hub.requests.empty():
             hub.requests.get_nowait()
 
         async def send_requests():
-            for number in itertools.count(3):
+            for number in itertools.count(4):
                 await ws.send_json({"id": number, **await hub.requests.get()})
 
         sender = asyncio.create_task(send_requests())
@@ -296,12 +380,14 @@ async def listen(hub, session):
                 data = message.json()
                 if data["type"] == "result":
                     if not data["success"]:
-                        if data["id"] < 3:
+                        if data["id"] < 4:
                             raise PermissionError(f"Home Assistant refused a request: {data['error']['message']}")
                         log.warning("A wand's light effect failed: %s", data["error"]["message"])
                     elif data["id"] == 2:
                         hub.load(data["result"])
                         log.info("Connected to Home Assistant, %d wands found", len(hub.wands))
+                elif data["type"] == "event" and data["id"] == 3:
+                    hub.command(data["event"]["data"])
                 elif data["type"] == "event" and hub.online:
                     state = data["event"]["data"]["new_state"]
                     if state:
@@ -374,8 +460,10 @@ def make_app():
     app.router.add_static("/web", WEB)
 
     async def background(_app):
-        tasks = [asyncio.create_task(keep_listening(hub)), asyncio.create_task(hub.game.run())]
+        hub.play(hub.options["start_with"])
+        tasks = [asyncio.create_task(keep_listening(hub))]
         yield
+        hub.stop()
         tasks += [w.drawing for w in hub.wands.values() if w.drawing]
         for task in tasks:
             task.cancel()

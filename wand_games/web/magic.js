@@ -1,4 +1,4 @@
-// The shared canvas: the example, everyone's glowing ink, and the sparks.
+// The shared canvas: the examples, everyone's glowing ink, and the sparks.
 "use strict";
 
 const Magic = (() => {
@@ -8,9 +8,15 @@ const Magic = (() => {
   const HOLD = 2.4, FADE = 1.3;       // Seconds a finished drawing stays, then takes to fade.
   const LAG = .11;                    // Seconds that ink trails the wand, to turn 10 pictures a second into a smooth line.
   const small = [5, 14].map(shrink => ({ shrink, canvas: document.createElement("canvas") }));
-  let width = 0, height = 0, unit = 1, left = 0, top = 0, detail = 1;
-  let example = null, ghost = null, exampleSince = 0;
-  let strokes = [], sparks = [], last = performance.now(), slow = 0;
+  let width = 0, height = 0, unit = 1, detail = 1;
+  let strokes = [], sparks = [], layout = "one", slots = [], last = performance.now(), slow = 0;
+
+  // Where the examples go. A battle needs room for its beams, and in a blitz each wand has its own side.
+  const LAYOUTS = {
+    one: { wide: .5, high: .54, y: .475, x: [.5] },
+    battle: { wide: .5, high: .46, y: .435, x: [.5] },
+    blitz: { wide: .27, high: .42, y: .4, x: [.325, .675] },
+  };
 
   for (const s of small) s.ctx = s.canvas.getContext("2d");
 
@@ -26,27 +32,31 @@ const Magic = (() => {
   }
 
   function place() {
-    unit = Math.min(width * .5, height * .54) / 88;
-    const middle = example || { x: 50, y: 50 };
-    left = width / 2 - middle.x * unit;
-    top = height * .475 - middle.y * unit;
-    ghost = null;
-    if (!example) return;
-    ghost = document.createElement("canvas");
-    ghost.width = width; ghost.height = height;
-    const g = ghost.getContext("2d");
+    const l = LAYOUTS[layout];
+    unit = Math.min(width * l.wide, height * l.high) / 88;
+    slots.forEach((slot, i) => {
+      const left = width * l.x[i] - slot.x * unit, top = height * l.y - slot.y * unit;
+      slot.at = ([x, y]) => [left + x * unit, top + y * unit];
+      drawGhost(slot);
+    });
+  }
+
+  function drawGhost(slot) {
+    const size = unit * 124, [x, y] = slot.at([slot.x, slot.y]);
+    slot.corner = [x - size / 2, y - size / 2];
+    slot.ghost = document.createElement("canvas");
+    slot.ghost.width = slot.ghost.height = Math.ceil(size);
+    const g = slot.ghost.getContext("2d"), here = p => slot.at(p).map((v, i) => v - slot.corner[i]);
     g.lineCap = g.lineJoin = "round";
-    trace(g, example.points.map(at), 1);
+    trace(g, slot.points.map(here), 1);
     g.shadowColor = "#a9a4ff"; g.shadowBlur = unit * 5;
     g.strokeStyle = "rgba(150,146,235,.30)"; g.lineWidth = unit * 5.5; g.stroke();
     g.shadowBlur = 0;
     g.strokeStyle = "rgba(205,203,255,.26)"; g.lineWidth = unit * 1.6; g.stroke();
-    const [x, y] = at(example.points[0]);
-    g.beginPath(); g.arc(x, y, unit * 4.6, 0, 7);
+    const [sx, sy] = here(slot.points[0]);
+    g.beginPath(); g.arc(sx, sy, unit * 4.6, 0, 7);
     g.strokeStyle = "rgba(255,233,176,.65)"; g.lineWidth = unit * .55; g.stroke();
   }
-
-  const at = ([x, y]) => [left + x * unit, top + y * unit];
 
   function resize() {
     // Never more than 1280 across: a TV stick can't fill more than that quickly.
@@ -101,11 +111,11 @@ const Magic = (() => {
     sparks.push({ x, y, dx: Math.cos(way) * force, dy: Math.sin(way) * force - unit * 2, life: 1, fade: .7 + Math.random() * 1.1, size: unit * (.5 + Math.random() * 1.3), color });
   }
 
-  function drawExample(now) {
-    if (!example || !ghost) return;
-    const since = (now - exampleSince) / 1000;
+  function drawExample(example, now) {
+    const since = (now - example.since) / 1000;
+    ctx.globalCompositeOperation = "source-over";
     ctx.globalAlpha = Math.min(1, since / .8) * (example.dim ? .75 : 1);
-    ctx.drawImage(ghost, 0, 0);
+    ctx.drawImage(example.ghost, ...example.corner);
     // The guide runs along the shape, then waits a moment before it goes again.
     const time = Math.min(5, Math.max(2.2, example.length / 75)), beat = since % (time + .9);
     if (beat > time) return;
@@ -115,7 +125,7 @@ const Magic = (() => {
     for (let i = 9; i >= 0; i--) {
       const index = Math.floor((eased - i * .008) * (points.length - 1));
       if (index < 0) continue;
-      const [x, y] = at(points[index]);
+      const [x, y] = example.at(points[index]);
       glowAt(x, y, unit * (i ? 3.2 - i * .25 : 5), "rgb(207,214,255)", strength * (i ? .22 * (1 - i / 10) : 1));
     }
   }
@@ -128,7 +138,7 @@ const Magic = (() => {
       if (waiting > 0) stroke.shown = Math.min(stroke.points.length, stroke.shown + Math.max(waiting, 4) * step / LAG);
       if (stroke.done && !stroke.doneAt && waiting <= 0) stroke.doneAt = now;
       const age = stroke.doneAt ? (now - stroke.doneAt) / 1000 : 0;
-      stroke.alpha = age < HOLD ? 1 : Math.max(0, 1 - (age - HOLD) / FADE);
+      stroke.alpha = age < stroke.hold ? 1 : Math.max(0, 1 - (age - stroke.hold) / FADE);
       const seen = stroke.points.slice(0, Math.ceil(stroke.shown)).map(p => stroke.at(p));
       if (!seen.length) continue;
       const tip = seen[seen.length - 1];
@@ -172,6 +182,17 @@ const Magic = (() => {
     sparks = sparks.filter(s => s.life > 0);
   }
 
+  // What the beams of a battle are drawn with.
+  const tools = {
+    ctx, glowAt, spark,
+    get width() { return width; }, get height() { return height; }, get unit() { return unit; }, get detail() { return detail; },
+    // A place on a side's example, from 0 at its start to 1 at its end.
+    spot(part, side) {
+      const slot = slots[side] || slots[0];
+      return slot ? slot.at(slot.points[Math.floor(part * (slot.points.length - 1))]) : [width / 2, height * .45];
+    },
+  };
+
   function frame(now) {
     const step = Math.min(.1, (now - last) / 1000);
     last = now;
@@ -180,8 +201,9 @@ const Magic = (() => {
     if (slow > .6 && detail > .25) { detail /= 2; slow = 0; }
     ctx.globalCompositeOperation = "source-over"; ctx.globalAlpha = 1;
     ctx.clearRect(0, 0, width, height);
-    drawExample(now);
+    for (const slot of slots) drawExample(slot, now);
     drawInk(now, step);
+    Duel.draw(tools, now, step);
     drawSparks(step);
     if (!calm && Math.random() < .05 * detail) spark(Math.random() * width, height * (.3 + Math.random() * .6), "rgb(255,217,138)", unit * 3);
     requestAnimationFrame(frame);
@@ -192,28 +214,40 @@ const Magic = (() => {
   requestAnimationFrame(frame);
 
   return {
-    bright,
-    example(name, path) {
-      if ((example && example.name) === name) return;
-      example = name ? { name, ...measure(path) } : null;
-      exampleSince = performance.now();
-      place();
+    bright, tools,
+    // The shapes to show, as [{ name, path, wand }]. Without a wand, a shape is for everyone.
+    examples(wanted, where, dim) {
+      const moved = where !== layout;
+      layout = where;
+      const next = wanted.map((w, i) => {
+        const old = slots[i];
+        if (old && old.name === w.name && old.wand === w.wand) return old;
+        // A new shape shouldn't have the last drawing over it for long.
+        if (old && old.wand) for (const s of strokes) if (s.wand === old.wand) s.hold = .15;
+        return { ...measure(w.path), name: w.name, wand: w.wand, since: performance.now() };
+      });
+      const same = !moved && next.length === slots.length && next.every((s, i) => s === slots[i]);
+      slots = next;
+      for (const s of slots) s.dim = dim;
+      if (!same) place();
     },
-    dim(yes) { if (example) example.dim = yes; },
     begin(wand) {
       strokes = strokes.filter(s => s.wand !== wand.id);
+      const slot = slots.find(s => !s.wand || s.wand === wand.id);
+      if (slots.length && !slot) return;  // Not in this duel.
       // One millimeter of wand is the same size for the whole stroke, and it starts where the example starts.
-      const size = unit / wand.scale, [x, y] = at(example ? example.points[0] : [50, 50]);
-      strokes.push({ wand: wand.id, points: [], shown: 0, alpha: 1, at: p => [x + p[0] * size, y + p[1] * size],
+      const size = unit / wand.scale, [x, y] = slot ? slot.at(slot.points[0]) : [width / 2, height * .45];
+      strokes.push({ wand: wand.id, points: [], shown: 0, alpha: 1, hold: HOLD, at: p => [x + p[0] * size, y + p[1] * size],
         glow: bright(wand.color, .12), core: bright(wand.color, .82) });
     },
     draw(id, points) { const s = strokes.find(s => s.wand === id && !s.done); if (s) s.points.push(...points); },
     end(id) { const s = strokes.find(s => s.wand === id && !s.done); if (s) s.done = true; },
-    celebrate(color) {
-      if (!example) return;
+    celebrate(color, id) {
+      const slot = slots.find(s => !s.wand || s.wand === id);
+      if (!slot) return;
       const glow = bright(color, .12);
       for (let i = 0; i < 150 * detail; i++) {
-        const [x, y] = at(example.points[Math.floor(Math.random() * example.points.length)]);
+        const [x, y] = slot.at(slot.points[Math.floor(Math.random() * slot.points.length)]);
         spark(x, y, i % 3 ? glow : "rgb(255,224,138)", unit * 34);
       }
     },
