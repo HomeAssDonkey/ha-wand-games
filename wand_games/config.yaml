@@ -1,5 +1,5 @@
 name: Wand Games
-version: "0.1.0"
+version: "0.2.0"
 slug: wand_games
 description: Games for Magic Caster Wands, shown on a TV or any browser
 url: https://github.com/HomeAssDonkey/ha-wand-games
@@ -15,8 +15,20 @@ ingress_stream: true
 panel_icon: mdi:magic-staff
 panel_title: Wand Games
 ports:
-  8098/tcp: 8098
+  8098/tcp: 8137
 ports_description:
   8098/tcp: Game screen for TVs and other browsers (view only, no login)
-options: {}
-schema: {}
+options:
+  names: []
+  tries: 3
+  seconds_per_try: 20
+  skip_with_line: true
+  wand_effects: true
+schema:
+  names:
+    - wand: str
+      name: str
+  tries: int(1,10)
+  seconds_per_try: int(5,120)
+  skip_with_line: bool
+  wand_effects: bool

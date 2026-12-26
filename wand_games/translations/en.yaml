@@ -1,0 +1,18 @@
+configuration:
+  names:
+    name: Names
+    description: Names to show instead of the wands' own, such as the players' names.
+  tries:
+    name: Tries
+    description: How many tries each turn has.
+  seconds_per_try:
+    name: Seconds per try
+    description: How long to wait for a cast.
+  skip_with_line:
+    name: Skip with a straight line
+    description: Casting any straight-line spell skips the turn.
+  wand_effects:
+    name: Light effects on the wands
+    description: The wand lights up when its turn begins and after a good cast.
+network:
+  8098/tcp: Game screen for TVs and other browsers (view only, no login)

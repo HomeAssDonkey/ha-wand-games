@@ -1,0 +1,43 @@
+@font-face { font-family: Almendra; font-weight: 700; src: url(fonts/almendra-latin-700-normal.woff2) format("woff2"); }
+@font-face { font-family: "Alegreya Sans"; font-weight: 500; src: url(fonts/alegreya-sans-latin-500-normal.woff2) format("woff2"); }
+
+* { box-sizing: border-box; margin: 0; }
+
+body {
+  --gold: #f0c869;
+  height: 100vh; overflow: hidden; position: relative; text-align: center;
+  color: #f4efff; background: #0a0820; font: 500 3.4vmin/1.2 "Alegreya Sans", system-ui, sans-serif;
+}
+
+#scenery, #ink { position: absolute; inset: 0; width: 100%; height: 100%; }
+#scenery svg { position: absolute; overflow: visible; }
+
+header, footer { position: absolute; left: 50%; transform: translateX(-50%); width: 70vw; text-shadow: 0 0 2vmin #0a0820, 0 0 1vmin #0a0820; }
+header { top: 4.5vmin; width: 37vw; }
+footer { bottom: 4.5vmin; display: grid; justify-items: center; gap: .8vmin; }
+
+h1 { font: 700 9vmin/1 Almendra, serif; color: #ffe9b0; text-shadow: 0 0 3vmin #d08a2a99, 0 .3vmin .6vmin #0a0820; text-wrap: balance; }
+h1.long { font-size: 6vmin; }
+#turn { font: 700 5.4vmin/1.1 Almendra, serif; min-height: 1.1em; }
+#note { min-height: 1.2em; }
+#note.win { color: #ffe08a; font: 700 5vmin/1.1 Almendra, serif; }
+
+#tries { display: flex; gap: 1.2vmin; min-height: 1.8vmin; }
+#tries i { width: 1.8vmin; height: 1.8vmin; transform: rotate(45deg); border: .25vmin solid var(--gold); }
+#tries i.left { background: var(--gold); box-shadow: 0 0 1.4vmin #f0c869aa; }
+
+#wands { list-style: none; padding: 0; display: flex; flex-wrap: wrap; justify-content: center; gap: .4vmin 3vmin; font-size: 2.6vmin; }
+#wands li { color: #b7aed6; }
+#wands li::before { content: ""; display: inline-block; width: .65em; height: .65em; margin-right: .45em; border-radius: 50%; border: .12em solid currentColor; }
+#wands li.on { color: #f4efff; }
+#wands li.on::before { background: var(--wand); border-color: var(--wand); box-shadow: 0 0 1.2vmin var(--wand); }
+
+.flame { transform-box: fill-box; transform-origin: 50% 100%; animation: flicker 1.7s ease-in-out infinite alternate; }
+.halo { animation: breathe 3.4s ease-in-out infinite alternate; }
+.candle { animation: float 7s ease-in-out infinite alternate; will-change: transform; }
+@keyframes flicker { 0% { transform: scale(1, 1) skewX(0); } 35% { transform: scale(.9, 1.1) skewX(3deg); } 70% { transform: scale(1.06, .93) skewX(-4deg); } 100% { transform: scale(.95, 1.06) skewX(2deg); } }
+@keyframes breathe { from { opacity: .55; } to { opacity: 1; } }
+@keyframes float { from { transform: translateY(-1.1vmin); } to { transform: translateY(1.1vmin); } }
+
+@media (prefers-reduced-motion: reduce) { .flame, .halo, .candle { animation: none; } }
+@media (max-aspect-ratio: 1/1) { header, footer { width: 60vw; } }

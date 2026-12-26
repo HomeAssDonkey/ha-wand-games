@@ -4,56 +4,22 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Wand Games</title>
-<style>
-  * { box-sizing: border-box; }
-  body {
-    margin: 0; height: 100vh; padding: 5vh 5vw; display: flex; flex-direction: column;
-    justify-content: space-between; align-items: center; text-align: center; overflow: hidden;
-    background: #0b0b1a; color: #fff; font-family: system-ui, Roboto, sans-serif;
-  }
-  #status, #wands { font-size: clamp(16px, 3.2vmin, 48px); color: #b9b9d0; }
-  #wands { display: flex; flex-wrap: wrap; gap: .5em 2em; justify-content: center; }
-  .dot { display: inline-block; width: .6em; height: .6em; margin-right: .4em; border-radius: 50%; border: .12em solid #8a8aa5; }
-  .on { color: #fff; } .on .dot { background: #4be08a; border-color: #4be08a; }
-  #wand { font-size: clamp(20px, 5vmin, 80px); color: #ffd040; min-height: 1.3em; }
-  #spell { font-size: clamp(36px, 11vmin, 180px); font-weight: 700; line-height: 1.1; margin: .1em 0; overflow-wrap: anywhere; }
-  .pop { animation: pop .5s ease-out; }
-  @keyframes pop { from { transform: scale(.6); opacity: 0; } }
-  @media (prefers-reduced-motion: reduce) { .pop { animation: none; } }
-</style>
+<link rel="stylesheet" href="web/style.css">
 </head>
 <body>
-<div id="status" role="status">Connecting...</div>
-<main><div id="wand"></div><div id="spell">Cast a spell</div></main>
-<div id="wands"></div>
-<script>
-  const $ = id => document.getElementById(id);
-  let shown = 0;
-  function draw(s) {
-    $("status").textContent = !s.online ? "Waiting for Home Assistant..." : s.wands.length ? "" : "No wands found in Home Assistant";
-    $("wands").replaceChildren(...s.wands.map(w => {
-      const item = document.createElement("span"), dot = document.createElement("span");
-      dot.className = "dot";
-      item.className = w.connected ? "on" : "";
-      item.append(dot, w.name + (w.connected ? "" : " (not connected)"));
-      return item;
-    }));
-    if (s.last && s.last.id !== shown) {
-      shown = s.last.id;
-      $("wand").textContent = s.last.wand;
-      $("spell").textContent = s.last.spell || "Not quite, try again";
-      $("spell").classList.remove("pop");
-      void $("spell").offsetWidth;
-      $("spell").classList.add("pop");
-    }
-  }
-  // A relative address, so the page also works inside Home Assistant.
-  const source = new EventSource("events");
-  source.onmessage = e => draw(JSON.parse(e.data));
-  source.onerror = () => {
-    $("status").textContent = "Connection lost, trying again...";
-    if (source.readyState === EventSource.CLOSED) setTimeout(() => location.reload(), 5000);
-  };
-</script>
+<div id="scenery" aria-hidden="true"></div>
+<canvas id="ink" aria-hidden="true"></canvas>
+<header>
+  <h1 id="title">Wand Games</h1>
+</header>
+<footer>
+  <p id="turn"></p>
+  <p id="note" role="status">Connecting...</p>
+  <p id="tries" aria-hidden="true"></p>
+  <ul id="wands"></ul>
+</footer>
+<script src="web/scenery.js"></script>
+<script src="web/magic.js"></script>
+<script src="web/main.js"></script>
 </body>
 </html>
