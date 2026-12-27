@@ -4,7 +4,7 @@
 (async () => {
   const $ = id => document.getElementById(id);
   const wands = new Map();
-  let shapes = {}, before = "";
+  let shapes = {}, before = "", houseBefore = false;
 
   function say(title, turn, note, win) {
     $("title").textContent = title;
@@ -180,7 +180,36 @@
     Magic.examples(list, two ? "blitz" : v.game === "battle" ? "battle" : "one", ["turn", "round", "play"].includes(v.phase));
   }
 
+  // Sounds for what happens on the screen. The ones for a cast come with the app's effects.
+  function sounds(v, last, state) {
+    const next = v.phase !== last.phase || v.game !== last.game || v.spell !== last.spell;
+    if (v.game === "closed") { if (last.game !== "closed") Sound.play("farewell"); }
+    else if (next && (v.phase === "watch" || v.phase === "round" && last.phase !== "paused" && v.spell !== last.spell)) Sound.play("spell");
+    else if (next && (v.phase === "nobody" || v.result === "none")) Sound.play("pass");
+    else if (next && (v.phase === "ready" || v.phase === "rest")) Sound.play("horn");
+    else if (next && v.game === "gate" && v.phase === "over") Sound.play("fall");
+    if (v.game === "gate" && last.game === "gate") for (const p of v.players) {
+      const old = last.players.find(q => q.wand === p.wand);
+      if (old && p.streak > old.streak) Sound.play("gem", p.streak - 1);
+    }
+    if (v.game === last.game && state.house !== houseBefore) Sound.play(state.house ? "wake" : "hush");
+  }
+
+  function effect({ wand, name }) {
+    const game = JSON.parse(before || "{}").game, w = wands.get(wand);
+    if (name === "good") name = game === "menu" ? "choose" : game === "gate" ? "bolt" : game in NAMES && w ? Duel.element(w.color) : "good";
+    if (name === "champion" && game === "gate") return setTimeout(() => Sound.play("fanfare"), 2300);  // After the castle's fall.
+    Sound.play({ "miss, try again": "miss", champion: "fanfare" }[name] || name);
+  }
+
+  function showMute() {
+    const v = JSON.parse(before || "{}");
+    $("mute").hidden = !(Sound.blocked() && v.phase === "idle" && v.game !== "closed");
+  }
+  Sound.onBlocked = showMute;
+
   function show(state) {
+    Sound.setVolume(state.volume);
     listWands(state.wands);
     const v = state.view, now = JSON.stringify(v), first = before === "";
     const fighting = v.game in NAMES, last = JSON.parse(before || "{}");
@@ -201,7 +230,9 @@
     if (!state.online) say("Wand Games", null, "Summoning the spirits of Home Assistant...");
     else if (!state.wands.length) say("Wand Games", null, "Alas, no wands dwell in Home Assistant");
     else ({ practice, battle, blitz: battle, gate, menu, closed })[v.game](v, state, now !== before);
-    before = now;
+    if (!first && state.online) sounds(v, last, state);
+    before = now; houseBefore = state.house;
+    showMute();
   }
 
   function cast(message) {
@@ -213,7 +244,8 @@
 
   function drawn(message) {
     if (message.new && wands.has(message.wand)) Magic.begin(wands.get(message.wand), [...wands.keys()].indexOf(message.wand));
-    if (message.points) Magic.draw(message.wand, message.points);
+    if (message.new) Sound.play("draw");
+    if (message.points) { Magic.draw(message.wand, message.points); if (!message.new) Sound.ink(message.points); }
     if (message.done) Magic.end(message.wand);
   }
 
@@ -222,7 +254,7 @@
   const source = new EventSource("events");
   source.onmessage = event => {
     const message = JSON.parse(event.data);
-    ({ state: show, ink: drawn, cast })[message.type](message);
+    ({ state: show, ink: drawn, cast, effect })[message.type](message);
   };
   source.onerror = () => {
     say("Wand Games", null, "The enchantment is broken. Weaving it anew...");

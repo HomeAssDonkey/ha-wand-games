@@ -304,6 +304,17 @@ async def test_a_duel_ends_when_nobody_plays(setup):
     await screen.view(phase="idle", left=None)
 
 
+async def test_screens_hear_effects(setup):
+    ha, _, screen = setup
+    await ha.command(game="menu")
+    await screen.view(game="menu")
+    await ha.cast(1)
+    assert await screen.until(lambda d: d["type"] == "effect") == {"type": "effect", "wand": "w1", "name": "miss"}
+    await ha.cast(1, "ventus")
+    assert (await screen.until(lambda d: d["type"] == "effect"))["name"] == "good"
+    assert screen.seen[0]["volume"] == 60
+
+
 async def test_a_command_chooses_the_game(setup):
     ha, _, screen = setup
     await ha.command(game="battle")
@@ -379,8 +390,16 @@ async def test_waking_the_house(setup):
     await automation(ha, "off")
     await ha.command(house="toggle")
     await automation(ha, "on")
+    await ha.command(game="menu")
+    await ha.cast(1, "silencio")
+    await automation(ha, "off")
+    await ha.command(game="practice")  # Hushed for all games.
+    assert not (await screen.until(lambda d: d["type"] == "state" and d["view"]["game"] == "practice"))["house"]
+    assert ha.automations["automation.a"] == "off"
     await ha.command(game="closed")
     await screen.view(game="closed")
+    await ha.command(game="practice")
+    await automation(ha, "on")
     await ha.command(game="battle")
     await automation(ha, "off")  # Closing hushes it again.
 

@@ -51,6 +51,8 @@ h1.long { font-size: 6vmin; }
 .choosing #turn, .choosing #tries { display: none; }
 #ink { pointer-events: none; }
 .choosing #ink { z-index: 1; }
+#mute { font-size: 2.2vmin; color: #ffc89a; }
+#mute[hidden] { display: none; }
 #back { font-size: 2.4vmin; color: #b7aed6; }
 #house { font-size: 2.4vmin; color: #a6ffc2; }
 .gate #house { font-size: 2vmin; }

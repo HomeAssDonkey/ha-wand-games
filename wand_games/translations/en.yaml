@@ -29,6 +29,9 @@ configuration:
   wand_effects:
     name: Light effects on the wands
     description: The wand lights up for its turn, for good and failed spells, and for winning a battle.
+  sound_volume:
+    name: Sound volume
+    description: How loud the sound effects on the screens are, from 0 (off) to 100.
   pause_automations:
     name: Automations to turn off while playing
     description: Entity IDs of automations that react to spells. They're turned off during the games, except in Practice, and back on after.

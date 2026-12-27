@@ -213,7 +213,7 @@ class Gate(Game):
             for other in self.foes:
                 other["at"] -= PUSH
                 other["waited"] = 0.0
-            self.table.effect(wand, "good")
+            self.table.effect(wand, "push")
         elif now - self.banished.get(spell, -99) < LATE_SECONDS:
             self.note = "was a heartbeat too late!"  # Another wand got there first, so it isn't a miss.
         else:
@@ -230,12 +230,12 @@ class Gate(Game):
         if player["streak"] >= self.options["gate_streak"]:
             player["combo"], player["step"] = self._spells(2), 0
             self.note = "may now cast the twin spell!"
-            self.table.effect(wand, "turn")
+            self.table.effect(wand, "ready")
 
     def _combine(self, wand, player, now):
         if player["step"] == 0:
             player["step"], self.note = 1, "hath woken the white fire. One spell more!"
-            self.table.effect(wand, "good")
+            self.table.effect(wand, "charge")
         elif not self.foes:
             self.note = "must wait for a foe"  # Don't waste it.
         else:

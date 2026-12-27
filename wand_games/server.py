@@ -36,7 +36,7 @@ SHAPE_SIZE = 80  # Longest side of the shapes in shapes.json.
 USUAL_DRAWING = 240  # Longest side of a usual drawing, in millimeters.
 DEFAULTS = {"names": [], "tries": 3, "seconds_per_try": 20, "skip_with_line": True, "wand_effects": True,
             "start_with": "menu", "battle_steps": 5, "battle_seconds": 30, "gate_speed": "normal", "gate_streak": 5,
-            "pause_automations": [], "close_player": ""}
+            "pause_automations": [], "close_player": "", "sound_volume": 60}
 GAMES = {game.name: game for game in (menu.Closed, menu.Menu, practice.Practice, battle.Battle, battle.Blitz, gate.Gate)}
 COMMAND_EVENT = "wand_games_command"
 COLORS = {
@@ -126,7 +126,7 @@ class Hub:
         self.shapes = shapes
         self.game = None
         self.playing = None  # The task that runs the game.
-        self.awake = False  # Whether the house listens to spells during every game.
+        self.awake = None  # Whether the house listens to spells in all games. None: only in Practice.
         self.house = house.House(options["pause_automations"], OPTIONS_FILE.with_name("paused.json"), API_URL, HA_TOKEN)
 
     # Which game is on
@@ -137,7 +137,7 @@ class Hub:
         self.playing = asyncio.create_task(self.game.run())
         self.playing.add_done_callback(self._game_ended)
         if name == menu.CLOSED:
-            self.awake = False
+            self.awake = None
         self._settle_house()
         log.info("Playing %s", name)
 
@@ -145,14 +145,16 @@ class Hub:
         return bool(self.options["pause_automations"])
 
     def listening(self):
-        """In Practice the spells work in the house too, to learn to control it."""
-        return self.awake or self.game.name in (menu.CLOSED, practice.Practice.name)
+        """Practice is for learning to control the house, so there it listens unless someone hushed it."""
+        if self.game.name == menu.CLOSED:
+            return True
+        return self.game.name == practice.Practice.name if self.awake is None else self.awake
 
     def _settle_house(self):
         self.house.play(not self.listening())
 
     def wake_house(self, wanted):
-        """Wanted is on, off or toggle. It lasts until the games close."""
+        """For all games. Wanted is on, off or toggle. It lasts until the games close."""
         self.awake = not self.awake if wanted == "toggle" else wanted == "on"
         self._settle_house()
         self.publish()
@@ -240,6 +242,7 @@ class Hub:
     def snapshot(self):
         return {"type": "state", "online": self.online, "view": self.view,
                 "age": round(time.monotonic() - self.shown, 3),
+                "volume": self.options["sound_volume"],
                 "house": self.has_house() and self.game is not None and self.listening(),
                 "wands": [w.public() for w in self.wands.values()]}
 
@@ -303,7 +306,8 @@ class Hub:
             self.publish()
 
     def effect(self, wand_id, name):
-        """Play a light effect on the wand itself."""
+        """Play an effect: a sound on the screens, and lights on the wand itself."""
+        self.send({"type": "effect", "wand": wand_id, "name": name})
         wand = self._by_id(wand_id)
         if wand and self.options["wand_effects"]:
             commands = EFFECTS[name](wand.color)
@@ -463,6 +467,9 @@ EFFECTS = {
     "miss, try again": miss_lights,
     "champion": champion_lights,
     "beam": beam_lights,
+    "push": good_lights,
+    "charge": good_lights,
+    "ready": turn_lights,
 }
 
 
