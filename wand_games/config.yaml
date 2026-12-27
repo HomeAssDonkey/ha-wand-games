@@ -1,5 +1,5 @@
 name: Wand Games
-version: "0.4.0"
+version: "0.5.0"
 slug: wand_games
 description: Games for Magic Caster Wands, shown on a TV or any browser
 url: https://github.com/HomeAssDonkey/ha-wand-games
@@ -29,6 +29,7 @@ options:
   gate_speed: normal
   gate_streak: 5
   wand_effects: true
+  sound_volume: 60
   pause_automations: []
   close_player: ""
 schema:
@@ -44,6 +45,7 @@ schema:
   gate_speed: list(gentle|normal|fierce)
   gate_streak: int(2,20)
   wand_effects: bool
+  sound_volume: int(0,100)
   pause_automations:
     - str
   close_player: str?

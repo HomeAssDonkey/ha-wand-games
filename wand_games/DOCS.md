@@ -8,7 +8,15 @@ Every game on the menu has a spell. Cast it with any wand to choose that game. *
 
 A straight line on a game's opening screen goes back to the menu. To leave in the middle of a game, use a button (see "Choose the game").
 
-The games open when a screen loads the page. They close with Exit, or when no screen has shown them for 30 seconds. After Exit, load the page again to play.
+The games open when a screen loads the page. They close with Exit, when every wand has been disconnected for a minute (five minutes if none ever connected), or when no screen has shown them for 30 seconds. After that, load the page again to play.
+
+## Spells in the house
+
+If you listed automations in **pause_automations**, the app turns them off for the menu and the games, so that a duel doesn't switch your lights. In **Practice** they stay on, so you can learn to control the house.
+
+Cast Silencio on the menu to turn them on for all games. Cast it again to turn them off for all games, Practice too. This lasts until the games close. The screen says when the house is listening.
+
+To switch it in the middle of a game, fire the `wand_games_command` event with `house: "toggle"` (or `"on"` or `"off"`) from an automation or a button.
 
 ## Practice
 
@@ -78,8 +86,9 @@ actions:
 - **battle_seconds:** how long a Battle round lasts if nobody casts the spell. Blitz ends after twice this long with no drawing.
 - **gate_speed:** how fast the creatures come in Hold the Gate: `gentle`, `normal` or `fierce`.
 - **gate_streak:** how many good casts open a twin spell in Hold the Gate.
-- **pause_automations:** the entity IDs of automations that react to spells, one on each line. The app turns off the ones that are on while the games are open, and turns the same ones back on after. Don't list automations that connect the wands.
-- **close_player:** the media player of the TV that shows the games. Exit on the menu turns it off. Leave it empty to leave the TV alone.
+- **pause_automations:** the entity IDs of automations that react to spells, one on each line. The app turns off the ones that are on, except in Practice, and turns the same ones back on after. See "Spells in the house". Don't list automations that connect the wands.
+- **sound_volume:** how loud the sounds are, from 0 (off) to 100. The TV's own volume counts too.
+- **close_player:** the media player of the TV that shows the games. Exit on the menu turns it off, and so does closing because every wand is gone. Leave it empty to leave the TV alone.
 - **wand_effects:** whether the wands light up. A good spell shoots up the wand in its own color, a failed one flashes red three times, and the winner of a battle gets a rainbow and a buzz.
 
 ## Show it on a screen
@@ -87,6 +96,18 @@ actions:
 - **In Home Assistant:** click **Open Web UI**.
 - **Any browser on your network:** open `http://YOUR-HOME-ASSISTANT-ADDRESS:8137`.
 - **On a TV through a cast dashboard:** add a **Webpage** card with the app's address. If you open Home Assistant over `https`, the app's address must be `https` too, or the browser blocks it. Give the app its own `https` address in the same reverse proxy that serves Home Assistant.
+
+### Sound
+
+Every screen that shows the app plays the sounds. A Webpage card needs permission for that. In the dashboard, edit the card, choose **Show code editor** and add the last line:
+
+```yaml
+type: iframe
+url: https://YOUR-WAND-GAMES-ADDRESS
+allow: autoplay; fullscreen
+```
+
+In a normal browser, click the page once. The screen says so if the browser is holding the sound back.
 
 The port has no login. Anyone on your network can see the page, which shows wand names and spells, but nobody can control anything from it. To close it, clear the port under the app's **Network** settings. **Open Web UI** keeps working. Don't open the port to the internet.
 

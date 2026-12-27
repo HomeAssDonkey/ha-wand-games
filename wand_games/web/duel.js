@@ -51,7 +51,7 @@ const Duel = (() => {
     } else if (!flights.length) target = [...view.reach];
   }
 
-  function clash() { flash = 1; shock = { age: 0 }; }
+  function clash() { Sound.play("clash"); flash = 1; shock = { age: 0 }; }
 
   function jagged(c, x0, x1, y, high, seed) {
     const count = Math.max(2, Math.round((x1 - x0) / 24));
@@ -192,5 +192,5 @@ const Duel = (() => {
     }
   }
 
-  return { set, draw };
+  return { set, draw, element };
 })();

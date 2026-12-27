@@ -1,4 +1,4 @@
-"""Keeps the house's own wand automations quiet while the games are open."""
+"""Keeps the house's own wand automations quiet during the games that need it."""
 
 import asyncio
 import json
@@ -45,7 +45,7 @@ class House:
             if paused:
                 self.file.write_text(json.dumps(paused))
                 await self.call("homeassistant", "turn_off", paused)
-                log.info("Turned off %d automations while the games are open", len(paused))
+                log.info("Turned off %d automations for the games", len(paused))
         elif paused and not self.playing:
             await self.call("homeassistant", "turn_on", paused)
             self.file.unlink()

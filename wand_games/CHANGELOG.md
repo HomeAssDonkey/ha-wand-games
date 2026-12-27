@@ -2,6 +2,16 @@
 
 Newest first.
 
+## 0.5.0
+
+- **Sound effects in every game,** from the TV or browser that shows them: casts, misses, fire, frost and lightning, creatures, the white beam, wins and more. The new `sound_volume` setting goes from 0 (off) to 100.
+- **Practice keeps the automations on,** so you can learn to control the house with it. The other games still turn them off.
+- **The House on the menu:** cast Silencio to turn the automations on for all games, and again to turn them off for all games, Practice too. It starts over when the games close. A line on the screen says when the house is listening.
+- **For a button or automation:** the `wand_games_command` event takes `house: "on"`, `"off"` or `"toggle"`, also in the middle of a game.
+- **The games exit when every wand is disconnected** for a minute, the same as Exit on the menu: the automations come back on and the TV closes. If no wand connects at all, they exit five minutes after opening.
+- The TV is now only turned off if it's still showing the games.
+  After updating: for sound on a TV that shows the app in a Webpage card, add `allow: autoplay; fullscreen` to that card.
+
 ## 0.4.0
 
 - **Hold the Gate.** All the wands defend a castle together. Creatures creep toward the gate, each with a spell, and any wand can banish any of them by casting it. The waves get faster and the spells harder. Five hits and the gate falls. The best wave is remembered.

@@ -90,7 +90,7 @@ const Gate = (() => {
       if (!fight) { foes.delete(id); continue; }
       foe.end = { age: 0, way: "gate" };
       if (fell && fell.ids.includes(id)) { struck.push(foe); foe.end.way = "wait"; }
-      else shake = 1;
+      else { shake = 1; Sound.play("struck"); }
     }
     if (struck.length) {
       const wand = wands.get(fell.wand), color = wand ? Magic.bright(wand.color, .12) : WHITE;
@@ -100,7 +100,10 @@ const Gate = (() => {
     for (const f of view.foes) {
       const old = foes.get(f.id);
       if (old) old.at = f.at;
-      else foes.set(f.id, { ...f, shown: f.at, born: performance.now() });
+      else {
+        if (was) Sound.play("creature");
+        foes.set(f.id, { ...f, shown: f.at, born: performance.now() });
+      }
     }
   }
 
@@ -175,6 +178,7 @@ const Gate = (() => {
     const tipX = x + wide * .5, tipY = ground - high * .74;
     const burst = (foe, color) => {
       foe.end = { age: 0, way: "gone" };
+      Sound.play("banish");
       for (let i = 0; i < 46 * m.detail; i++) m.spark(foe.x, foe.y, i % 3 ? color : DUST, m.unit * 26);
       m.glowAt(foe.x, foe.y, H * .12, color, .8);
     };

@@ -27,6 +27,8 @@ WEB = Path(__file__).parent / "web"
 RETRY_SECONDS = 5
 KEEPALIVE_SECONDS = 15
 EMPTY_SECONDS = 30  # Without any screen for this long, the games close.
+GONE_SECONDS = 60  # The games also close when every wand has been gone for this long...
+NEVER_SECONDS = 300  # ...or when none has connected this long after opening.
 CAST_TYPES = {"recognized", "not_recognized"}
 CAST_SUFFIX = "_cast_result"
 LONGEST_CAST_SECONDS = 40
@@ -34,7 +36,7 @@ SHAPE_SIZE = 80  # Longest side of the shapes in shapes.json.
 USUAL_DRAWING = 240  # Longest side of a usual drawing, in millimeters.
 DEFAULTS = {"names": [], "tries": 3, "seconds_per_try": 20, "skip_with_line": True, "wand_effects": True,
             "start_with": "menu", "battle_steps": 5, "battle_seconds": 30, "gate_speed": "normal", "gate_streak": 5,
-            "pause_automations": [], "close_player": ""}
+            "pause_automations": [], "close_player": "", "sound_volume": 60}
 GAMES = {game.name: game for game in (menu.Closed, menu.Menu, practice.Practice, battle.Battle, battle.Blitz, gate.Gate)}
 COMMAND_EVENT = "wand_games_command"
 COLORS = {
@@ -124,6 +126,7 @@ class Hub:
         self.shapes = shapes
         self.game = None
         self.playing = None  # The task that runs the game.
+        self.awake = None  # Whether the house listens to spells in all games. None: only in Practice.
         self.house = house.House(options["pause_automations"], OPTIONS_FILE.with_name("paused.json"), API_URL, HA_TOKEN)
 
     # Which game is on
@@ -133,8 +136,28 @@ class Hub:
         self.game = GAMES[name](self, self.shapes, self.options)
         self.playing = asyncio.create_task(self.game.run())
         self.playing.add_done_callback(self._game_ended)
-        self.house.play(name != menu.CLOSED)
+        if name == menu.CLOSED:
+            self.awake = None
+        self._settle_house()
         log.info("Playing %s", name)
+
+    def has_house(self):
+        return bool(self.options["pause_automations"])
+
+    def listening(self):
+        """Practice is for learning to control the house, so there it listens unless someone hushed it."""
+        if self.game.name == menu.CLOSED:
+            return True
+        return self.game.name == practice.Practice.name if self.awake is None else self.awake
+
+    def _settle_house(self):
+        self.house.play(not self.listening())
+
+    def wake_house(self, wanted):
+        """For all games. Wanted is on, off or toggle. It lasts until the games close."""
+        self.awake = not self.awake if wanted == "toggle" else wanted == "on"
+        self._settle_house()
+        self.publish()
 
     def open(self):
         """Someone loaded the page."""
@@ -151,9 +174,32 @@ class Hub:
 
     def _choose(self, name):
         """The menu's choice."""
-        self.play(name)
+        if name == menu.CLOSED:
+            self.exit()
+        else:
+            self.play(name)
+
+    async def watch_wands(self):
+        """Exit when all the wands are gone. A short drop is normal, so they get time to come back."""
+        seen, alone = False, None
+        while True:
+            await asyncio.sleep(min(1, GONE_SECONDS / 4))
+            now = time.monotonic()
+            if self.game.name == menu.CLOSED:
+                seen, alone = False, None
+            elif self.connected() or not self.online:  # Without Home Assistant, nobody knows.
+                seen, alone = seen or self.online, None
+            else:
+                alone = alone or now
+                if now - alone > (GONE_SECONDS if seen else NEVER_SECONDS):
+                    log.info("All the wands are gone")
+                    self.exit()
+
+    def exit(self):
+        """Close the games, and the TV if it's still showing them."""
+        self.play(menu.CLOSED)
         player = self.options["close_player"]
-        if name == menu.CLOSED and player:
+        if player and self.screens:
             self.requests.put_nowait({"type": "call_service", "domain": "media_player", "service": "turn_off",
                                       "target": {"entity_id": player}})
 
@@ -178,6 +224,12 @@ class Hub:
 
     def command(self, data):
         """An automation asked for something."""
+        # Home Assistant's YAML turns a bare on or off into true or false.
+        wanted = {True: "on", False: "off"}.get(data.get("house"), data.get("house"))
+        if wanted in ("on", "off", "toggle"):
+            self.wake_house(wanted)
+            if "game" not in data:
+                return
         if data.get("game") in GAMES:
             self.play(data["game"])
         elif data.get("game") == "next":
@@ -190,6 +242,8 @@ class Hub:
     def snapshot(self):
         return {"type": "state", "online": self.online, "view": self.view,
                 "age": round(time.monotonic() - self.shown, 3),
+                "volume": self.options["sound_volume"],
+                "house": self.has_house() and self.game is not None and self.listening(),
                 "wands": [w.public() for w in self.wands.values()]}
 
     def send(self, message):
@@ -252,7 +306,8 @@ class Hub:
             self.publish()
 
     def effect(self, wand_id, name):
-        """Play a light effect on the wand itself."""
+        """Play an effect: a sound on the screens, and lights on the wand itself."""
+        self.send({"type": "effect", "wand": wand_id, "name": name})
         wand = self._by_id(wand_id)
         if wand and self.options["wand_effects"]:
             commands = EFFECTS[name](wand.color)
@@ -412,6 +467,9 @@ EFFECTS = {
     "miss, try again": miss_lights,
     "champion": champion_lights,
     "beam": beam_lights,
+    "push": good_lights,
+    "charge": good_lights,
+    "ready": turn_lights,
 }
 
 
@@ -523,7 +581,8 @@ def make_app():
     async def background(_app):
         hub.play(menu.CLOSED)
         hub.house.session = ClientSession()
-        tasks = [asyncio.create_task(keep_listening(hub)), asyncio.create_task(hub.house.keep())]
+        tasks = [asyncio.create_task(keep_listening(hub)), asyncio.create_task(hub.house.keep()),
+                 asyncio.create_task(hub.watch_wands())]
         yield
         hub.stop()
         tasks += [w.drawing for w in hub.wands.values() if w.drawing]

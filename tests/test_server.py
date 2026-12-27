@@ -304,6 +304,17 @@ async def test_a_duel_ends_when_nobody_plays(setup):
     await screen.view(phase="idle", left=None)
 
 
+async def test_screens_hear_effects(setup):
+    ha, _, screen = setup
+    await ha.command(game="menu")
+    await screen.view(game="menu")
+    await ha.cast(1)
+    assert await screen.until(lambda d: d["type"] == "effect") == {"type": "effect", "wand": "w1", "name": "miss"}
+    await ha.cast(1, "ventus")
+    assert (await screen.until(lambda d: d["type"] == "effect"))["name"] == "good"
+    assert screen.seen[0]["volume"] == 60
+
+
 async def test_a_command_chooses_the_game(setup):
     ha, _, screen = setup
     await ha.command(game="battle")
@@ -337,23 +348,82 @@ async def until(true):
             await asyncio.sleep(0.01)
 
 
-async def test_automations_rest_while_the_games_are_open(setup, monkeypatch):
+def automation(ha, state):
+    return until(lambda: ha.automations == {"automation.a": state, "automation.b": "off"})  # One was off before.
+
+
+async def test_automations_rest_during_the_games(setup, monkeypatch):
     ha, client, screen = setup
-    await until(lambda: ha.automations == {"automation.a": "off", "automation.b": "off"})
+    assert screen.seen[-1]["view"]["game"] == "practice" and screen.seen[-1]["house"]
+    await ha.command(game="battle")
+    await automation(ha, "off")
+    await ha.command(game="practice")
+    await automation(ha, "on")
     await ha.command(game="menu")
-    await screen.view(game="menu")
+    await automation(ha, "off")
     await ha.cast(1, "nox")
     await screen.view(game="closed")
-    await until(lambda: ha.automations == {"automation.a": "on", "automation.b": "off"})  # One was off before.
+    await automation(ha, "on")
     await until(lambda: any(c["service"] == "turn_off" for c in ha.calls))
     assert ha.calls[-1]["target"] == {"entity_id": "media_player.tv"}
     await client.get("/")
-    await screen.view(game="practice")
-    await until(lambda: ha.automations["automation.a"] == "off")
+    await ha.command(game="gate")
+    await automation(ha, "off")
     monkeypatch.setattr(server, "EMPTY_SECONDS", 0.05)
     monkeypatch.setattr(server, "KEEPALIVE_SECONDS", 0.05)
     screen.response.close()  # The TV went to something else.
-    await until(lambda: ha.automations["automation.a"] == "on")
+    await automation(ha, "on")
+
+
+async def test_waking_the_house(setup):
+    ha, client, screen = setup
+    await ha.command(game="menu")
+    view = await screen.view(game="menu")
+    assert [c["game"] for c in view["choices"]][-2:] == ["house", "closed"]
+    await automation(ha, "off")
+    await ha.cast(1, "silencio")
+    assert (await screen.until(lambda d: d["type"] == "state" and d["house"]))["view"]["game"] == "menu"
+    await automation(ha, "on")
+    await ha.command(game="battle")
+    assert (await screen.until(lambda d: d["type"] == "state" and d["view"]["game"] == "battle"))["house"]
+    await ha.command(house=False)  # In the middle of a game.
+    await automation(ha, "off")
+    await ha.command(house="toggle")
+    await automation(ha, "on")
+    await ha.command(game="menu")
+    await ha.cast(1, "silencio")
+    await automation(ha, "off")
+    await ha.command(game="practice")  # Hushed for all games.
+    assert not (await screen.until(lambda d: d["type"] == "state" and d["view"]["game"] == "practice"))["house"]
+    assert ha.automations["automation.a"] == "off"
+    await ha.command(game="closed")
+    await screen.view(game="closed")
+    await ha.command(game="practice")
+    await automation(ha, "on")
+    await ha.command(game="battle")
+    await automation(ha, "off")  # Closing hushes it again.
+
+
+async def test_exits_when_every_wand_is_gone(setup, monkeypatch):
+    ha, client, screen = setup
+    monkeypatch.setattr(server, "GONE_SECONDS", 0.3)
+    await ha.command(game="battle")
+    await automation(ha, "off")
+    await asyncio.sleep(1.1)  # The watch notices the connected wand and the new limit.
+    await ha.change(link(1, "off"))
+    await asyncio.sleep(0.1)
+    await ha.change(link(1, "on"))  # Only a short drop.
+    await asyncio.sleep(0.5)
+    assert screen.seen[-1]["view"]["game"] != "closed" and not any(c["service"] == "turn_off" for c in ha.calls)
+    await ha.change(link(1, "off"))
+    await screen.view(game="closed")
+    await until(lambda: ha.automations["automation.a"] == "on" and any(c["service"] == "turn_off" for c in ha.calls))
+    await client.get("/")
+    await screen.view(game="practice")
+    await asyncio.sleep(0.6)  # Opened without wands, there is more time to connect one.
+    assert (await (await client.get("/health")).json())["online"]
+    monkeypatch.setattr(server, "NEVER_SECONDS", 0.3)
+    await screen.view(game="closed")
 
 
 async def test_automations_come_back_after_a_crash(tmp_path):
