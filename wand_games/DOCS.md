@@ -10,6 +10,14 @@ A straight line on a game's opening screen goes back to the menu. To leave in th
 
 The games open when a screen loads the page. They close with Exit, when every wand has been disconnected for a minute (five minutes if none ever connected), or when no screen has shown them for 30 seconds. After that, load the page again to play.
 
+## Spells in the house
+
+If you listed automations in **pause_automations**, the app turns them off for the menu and the games, so that a duel doesn't switch your lights. In **Practice** they stay on, so you can learn to control the house.
+
+To have them on in every game, cast Silencio on the menu. Cast it again to turn them off. This lasts until the games close. The screen says when the house is listening.
+
+To switch it in the middle of a game, fire the `wand_games_command` event with `house: "toggle"` (or `"on"` or `"off"`) from an automation or a button.
+
 ## Practice
 
 The screen calls it The Practice Hall.
@@ -78,7 +86,7 @@ actions:
 - **battle_seconds:** how long a Battle round lasts if nobody casts the spell. Blitz ends after twice this long with no drawing.
 - **gate_speed:** how fast the creatures come in Hold the Gate: `gentle`, `normal` or `fierce`.
 - **gate_streak:** how many good casts open a twin spell in Hold the Gate.
-- **pause_automations:** the entity IDs of automations that react to spells, one on each line. The app turns off the ones that are on while the games are open, and turns the same ones back on after. Don't list automations that connect the wands.
+- **pause_automations:** the entity IDs of automations that react to spells, one on each line. The app turns off the ones that are on, except in Practice, and turns the same ones back on after. See "Spells in the house". Don't list automations that connect the wands.
 - **close_player:** the media player of the TV that shows the games. Exit on the menu turns it off, and so does closing because every wand is gone. Leave it empty to leave the TV alone.
 - **wand_effects:** whether the wands light up. A good spell shoots up the wand in its own color, a failed one flashes red three times, and the winner of a battle gets a rainbow and a buzz.
 

@@ -14,7 +14,7 @@ const Magic = (() => {
   // Where the examples go. A battle needs room for its beams, and in a blitz each wand has its own side.
   // Ink normally starts where the example does. Where there is none for it, each wand gets its own spot.
   const LAYOUTS = {
-    menu: { wide: .13, high: .26, y: .47, x: [.12, .31, .5, .69, .88], ink: { x: [.38, .5, .62], y: .62, size: 2.2 } },
+    menu: { wide: .105, high: .25, y: .47, x: [], ink: { x: [.38, .5, .62], y: .62, size: 2.2 } },
     gate: { wide: .3, high: .34, y: .5, x: [.5], ink: { x: [.42, .55, .68], y: .5, size: .7 }, hold: .3 },
     one: { wide: .5, high: .54, y: .475, x: [.5] },
     battle: { wide: .5, high: .46, y: .435, x: [.5] },
@@ -223,6 +223,9 @@ const Magic = (() => {
     examples(wanted, where, dim) {
       const moved = where !== layout;
       layout = where;
+      // The middle of every card on the menu, which has the same margins in the style sheet.
+      const card = (.95 - .014 * (wanted.length - 1)) / wanted.length;
+      if (where === "menu") LAYOUTS.menu.x = wanted.map((_, i) => .025 + card / 2 + i * (card + .014));
       const next = wanted.map((w, i) => {
         const old = slots[i];
         if (old && old.name === w.name && old.wand === w.wand) return old;

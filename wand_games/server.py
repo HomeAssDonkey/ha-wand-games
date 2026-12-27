@@ -126,6 +126,7 @@ class Hub:
         self.shapes = shapes
         self.game = None
         self.playing = None  # The task that runs the game.
+        self.awake = False  # Whether the house listens to spells during every game.
         self.house = house.House(options["pause_automations"], OPTIONS_FILE.with_name("paused.json"), API_URL, HA_TOKEN)
 
     # Which game is on
@@ -135,8 +136,26 @@ class Hub:
         self.game = GAMES[name](self, self.shapes, self.options)
         self.playing = asyncio.create_task(self.game.run())
         self.playing.add_done_callback(self._game_ended)
-        self.house.play(name != menu.CLOSED)
+        if name == menu.CLOSED:
+            self.awake = False
+        self._settle_house()
         log.info("Playing %s", name)
+
+    def has_house(self):
+        return bool(self.options["pause_automations"])
+
+    def listening(self):
+        """In Practice the spells work in the house too, to learn to control it."""
+        return self.awake or self.game.name in (menu.CLOSED, practice.Practice.name)
+
+    def _settle_house(self):
+        self.house.play(not self.listening())
+
+    def wake_house(self, wanted):
+        """Wanted is on, off or toggle. It lasts until the games close."""
+        self.awake = not self.awake if wanted == "toggle" else wanted == "on"
+        self._settle_house()
+        self.publish()
 
     def open(self):
         """Someone loaded the page."""
@@ -203,6 +222,12 @@ class Hub:
 
     def command(self, data):
         """An automation asked for something."""
+        # Home Assistant's YAML turns a bare on or off into true or false.
+        wanted = {True: "on", False: "off"}.get(data.get("house"), data.get("house"))
+        if wanted in ("on", "off", "toggle"):
+            self.wake_house(wanted)
+            if "game" not in data:
+                return
         if data.get("game") in GAMES:
             self.play(data["game"])
         elif data.get("game") == "next":
@@ -215,6 +240,7 @@ class Hub:
     def snapshot(self):
         return {"type": "state", "online": self.online, "view": self.view,
                 "age": round(time.monotonic() - self.shown, 3),
+                "house": self.has_house() and self.game is not None and self.listening(),
                 "wands": [w.public() for w in self.wands.values()]}
 
     def send(self, message):

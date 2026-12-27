@@ -2,8 +2,11 @@
 
 Newest first.
 
-## 0.4.1
+## 0.5.0
 
+- **Practice keeps the automations on,** so you can learn to control the house with it. The other games still turn them off.
+- **The House on the menu:** cast Silencio to let the house listen to spells in every game, and again to hush it. It goes back to hushed when the games close. A line on the screen says when the house is listening.
+- **For a button or automation:** the `wand_games_command` event takes `house: "on"`, `"off"` or `"toggle"`, also in the middle of a game.
 - **The games exit when every wand is disconnected** for a minute, the same as Exit on the menu: the automations come back on and the TV closes. If no wand connects at all, they exit five minutes after opening.
 - The TV is now only turned off if it's still showing the games.
   After updating: nothing to set.

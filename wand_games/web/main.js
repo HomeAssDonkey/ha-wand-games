@@ -102,19 +102,21 @@
   const CHOICES = {
     practice: ["The Practice Hall", "Learn thy spells"], battle: ["Wizards' Duel", "Two race for one spell"],
     blitz: ["Spellstorm", "Two duel without rest"], gate: ["Hold the Gate", "All stand together"], closed: ["Exit", "Leave the hall"],
+    house: ["The House", "It sleepeth. Wake it?", "It heedeth thee. Hush it?"],
   };
 
   function menu(v, state) {
     say("Choose thy game", null, state.wands.some(w => w.connected) ? "Cast the spell of the game thou wouldst play" : "Awaken a wand to choose");
     $("menu").hidden = false;
+    $("menu").style.setProperty("--count", v.choices.length);
     $("menu").replaceChildren(...v.choices.map(c => {
       const card = document.createElement("section");
-      for (const [tag, text] of [["h2", CHOICES[c.game][0]], ["p", CHOICES[c.game][1]], ["strong", c.title]]) {
+      for (const [tag, text] of [["h2", CHOICES[c.game][0]], ["p", CHOICES[c.game][c.game === "house" && state.house ? 2 : 1]], ["strong", c.title]]) {
         const part = document.createElement(tag);
         part.textContent = text;
         card.append(part);
       }
-      card.className = c.game;
+      card.className = c.game + (c.game === "house" && state.house ? " awake" : "");
       return card;
     }));
   }
@@ -192,6 +194,7 @@
     $("left-spell").hidden = $("right-spell").hidden = true;
     $("duel").hidden = true;
     $("menu").hidden = $("players").hidden = true;
+    $("house").hidden = !(state.online && state.house && v.game !== "closed");
     $("back").hidden = !(state.online && v.phase === "idle" && v.game in CHOICES && v.game !== "closed");
     if (v.phase !== "over") $("banner").hidden = true;
     tries(0, 0);
