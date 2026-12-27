@@ -7,13 +7,17 @@ import sys
 from pathlib import Path
 
 import pytest
-from aiohttp import web
+from aiohttp import ClientSession, web
 from aiohttp.test_utils import TestClient, TestServer
 from PIL import Image, ImageDraw
 
 sys.path.insert(0, str(Path(__file__).parents[1] / "wand_games"))
 import battle  # noqa: E402
+import game  # noqa: E402
+import gate  # noqa: E402
+import house  # noqa: E402
 import ink  # noqa: E402
+import menu  # noqa: E402
 import practice  # noqa: E402
 import server  # noqa: E402
 from game import SKIP_SPELLS  # noqa: E402
@@ -58,6 +62,16 @@ class FakeHA:
         self.calls = []
         self.picture = canvas([(0, 0)])
         self.stamp = 0
+        self.automations = {"automation.a": "on", "automation.b": "off"}
+
+    async def state(self, request):
+        state = self.automations.get(request.match_info["entity"])
+        return web.json_response({"state": state}, status=200 if state else 404)
+
+    async def switch(self, request):
+        for entity_id in (await request.json())["entity_id"]:
+            self.automations[entity_id] = request.match_info["service"].removeprefix("turn_")
+        return web.json_response([])
 
     async def camera(self, request):
         assert request.headers["Authorization"] == "Bearer good"
@@ -123,9 +137,12 @@ async def setup(monkeypatch, tmp_path):
     app = web.Application()
     app.router.add_get("/ws", ha.handler)
     app.router.add_get("/api/camera_proxy/camera.wand_1_wand_spell_canvas", ha.camera)
+    app.router.add_get("/api/states/{entity}", ha.state)
+    app.router.add_post("/api/services/homeassistant/{service}", ha.switch)
     options = tmp_path / "options.json"
     options.write_text(json.dumps({"names": [{"wand": "wand 2", "name": "Merlin"}], "seconds_per_try": 0.6,
-                                   "battle_steps": 3, "battle_seconds": 1}))
+                                   "battle_steps": 3, "start_with": "practice", "pause_automations": ["automation.a", "automation.b", "automation.gone"],
+                                   "close_player": "media_player.tv", "battle_seconds": 1}))
     async with TestServer(app) as ha_server:
         monkeypatch.setattr(server, "HA_URL", str(ha_server.make_url("/ws")))
         monkeypatch.setattr(server, "API_URL", str(ha_server.make_url("/api")))
@@ -139,7 +156,11 @@ async def setup(monkeypatch, tmp_path):
             monkeypatch.setattr(battle, f"{name}_SECONDS", 0.05)
         monkeypatch.setattr(battle, "TIE_SECONDS", 0.1)
         monkeypatch.setattr(battle, "WAIT_SECONDS", 0.6)
+        for name, value in (("TICK", 0.02), ("REST", 0.05), ("OVER", 0.05), ("WAIT", 0.4), ("GRACE", 0.05),
+                            ("LONGEST_GRACE", 0.4), ("NEXT_FOE", 0.05), ("EMPTY", 0.05)):
+            monkeypatch.setattr(gate, f"{name}_SECONDS", value)
         async with TestClient(TestServer(server.make_app())) as client:
+            assert (await client.get("/")).status == 200
             screen = Screen(await client.get("/events"))
             await screen.until(lambda d: d["online"])
             yield ha, client, screen
@@ -205,7 +226,7 @@ async def test_drawing(setup):
 
 async def start_duel(ha, screen):
     await ha.change(link(2, "on"))
-    await ha.command(game="next")
+    await ha.command(game="battle")
     await screen.view(game="battle", phase="idle", left=None)
     await ha.cast(1)  # A miss doesn't join.
     await ha.cast(2, "lumos")
@@ -283,15 +304,70 @@ async def test_a_duel_ends_when_nobody_plays(setup):
     await screen.view(phase="idle", left=None)
 
 
-async def test_choosing_a_game(setup):
+async def test_a_command_chooses_the_game(setup):
     ha, _, screen = setup
     await ha.command(game="battle")
     await screen.view(game="battle", phase="idle")
     await ha.command(game="nonsense")
-    await ha.command(game="next")
-    await screen.view(game="blitz", phase="idle")
-    await ha.command(game="next")
-    await screen.view(game="practice", phase="idle")
+    await ha.command(game="next")  # From an automation made for an older version.
+    await screen.view(game="menu", phase="idle")
+
+
+async def test_a_wand_chooses_from_the_menu(setup, monkeypatch):
+    ha, _, screen = setup
+    games = [name for name in menu.CHOICES if name != menu.CLOSED]
+    for name in games:
+        await ha.command(game="menu")
+        view = await screen.view(game="menu", phase="idle")
+        await ha.cast(1, "reducto")  # Not on the menu.
+        await ha.cast(1, next(c["spell"] for c in view["choices"] if c["game"] == name))
+        await screen.view(game=name, phase="idle")
+        await ha.cast(1, "protego")
+        await screen.view(game="menu", phase="idle")
+    monkeypatch.setattr(game, "IDLE_SECONDS", 0.05)
+    for name in games:
+        await ha.command(game=name)
+        await screen.view(game=name, phase="idle")
+        await screen.view(game="menu", phase="idle")
+
+
+async def until(true):
+    async with asyncio.timeout(4):
+        while not true():
+            await asyncio.sleep(0.01)
+
+
+async def test_automations_rest_while_the_games_are_open(setup, monkeypatch):
+    ha, client, screen = setup
+    await until(lambda: ha.automations == {"automation.a": "off", "automation.b": "off"})
+    await ha.command(game="menu")
+    await screen.view(game="menu")
+    await ha.cast(1, "nox")
+    await screen.view(game="closed")
+    await until(lambda: ha.automations == {"automation.a": "on", "automation.b": "off"})  # One was off before.
+    await until(lambda: any(c["service"] == "turn_off" for c in ha.calls))
+    assert ha.calls[-1]["target"] == {"entity_id": "media_player.tv"}
+    await client.get("/")
+    await screen.view(game="practice")
+    await until(lambda: ha.automations["automation.a"] == "off")
+    monkeypatch.setattr(server, "EMPTY_SECONDS", 0.05)
+    monkeypatch.setattr(server, "KEEPALIVE_SECONDS", 0.05)
+    screen.response.close()  # The TV went to something else.
+    await until(lambda: ha.automations["automation.a"] == "on")
+
+
+async def test_automations_come_back_after_a_crash(tmp_path):
+    file = tmp_path / "paused.json"
+    file.write_text('["automation.a"]')
+    ha = FakeHA()
+    ha.automations["automation.a"] = "off"
+    app = web.Application()
+    app.router.add_post("/services/homeassistant/{service}", ha.switch)
+    async with TestServer(app) as ha_server, ClientSession() as session:
+        home = house.House(["automation.a"], file, str(ha_server.make_url("")).rstrip("/"), "good")
+        home.session = session
+        await home.settle()
+    assert ha.automations["automation.a"] == "on" and not file.exists()
 
 
 async def start_blitz(ha, screen):
@@ -338,6 +414,116 @@ async def test_a_blitz_waits_and_ends(setup):
     await ha.change(link(2, "on"))
     await screen.view(phase="play")
     await screen.view(phase="idle", left=None)
+
+
+async def start_gate(ha, screen, monkeypatch, crossing=60.0):
+    monkeypatch.setattr(gate, "CROSSING_SECONDS", crossing)
+    monkeypatch.setattr(gate, "GAP", 0.0)
+    await ha.command(game="gate")
+    assert (await screen.view(game="gate", phase="idle"))["best"] == 0
+    await ha.cast(1, "lumos")
+
+
+async def any_foe(screen):
+    """The view with a creature to cast at: the last one seen, or the next that has one."""
+    def ready(d):
+        return d["type"] == "state" and d["view"]["phase"] == "play" and d["view"]["foes"]
+    last = next((d for d in reversed(screen.seen) if d["type"] == "state"), None)
+    return (last if last and ready(last) else await screen.until(ready))["view"]
+
+
+async def foes(screen, count):
+    last = next(d for d in reversed(screen.seen) if d["type"] == "state")
+    if len(last["view"].get("foes", [])) == count:
+        return last["view"]
+    return (await screen.until(lambda d: d["type"] == "state" and len(d["view"].get("foes", [])) == count))["view"]
+
+
+async def test_the_gate_is_held(setup, monkeypatch):
+    ha, _, screen = setup
+    await start_gate(ha, screen, monkeypatch)
+    for _ in range(6):  # The whole first wave, for one wand.
+        view = await any_foe(screen)
+        foe = view["foes"][0]
+        combo = view["players"][0]["combo"]
+        assert foe["spell"] not in SKIP_SPELLS and foe["spell"] not in [c["spell"] for c in combo]
+        await ha.cast(1, foe["spell"])
+        await screen.until(lambda d, i=foe["id"]: d["type"] == "state" and (d["view"].get("fell") or {}).get("ids") == [i])
+    assert (await screen.view(phase="rest", wave=2))["hearts"] == 5
+
+
+async def test_the_gate_falls_and_the_record_stays(setup, monkeypatch):
+    ha, _, screen = setup
+    await start_gate(ha, screen, monkeypatch, crossing=0.1)
+    over = await screen.view(phase="over")
+    assert over["hearts"] == 0 and over["best"] == 1 and over["record"] is True
+    assert (await screen.view(phase="idle"))["best"] == 1
+
+
+async def test_a_streak_opens_a_beam_through_everything(setup, monkeypatch):
+    ha, _, screen = setup
+    await start_gate(ha, screen, monkeypatch)
+    streak, missed = 0, None
+    while streak < 5:
+        await ha.cast(1, (await any_foe(screen))["foes"][0]["spell"])
+        view = (await screen.until(lambda d: d["type"] == "state" and d["view"].get("fell")))["view"]
+        streak += 1
+        assert view["players"][0]["streak"] == streak
+        if streak == 2 and not missed:  # A miss takes one step back.
+            await ha.cast(1)
+            missed = await screen.until(lambda d: d["type"] == "state" and "fizzled" in d["view"].get("note", ""))
+            assert missed["view"]["players"][0]["streak"] == 1
+            streak = 1
+    first, second = (c["spell"] for c in view["players"][0]["combo"])
+    await any_foe(screen)  # Six are gone, so this is the next wave.
+    await ha.cast(1)  # A full streak survives a miss.
+    await ha.cast(1, second)  # The wrong order.
+    await ha.cast(1, first)
+    view = await screen.until(lambda d: d["type"] == "state" and d["view"].get("players") and d["view"]["players"][0]["step"] == 1)
+    assert view["view"]["players"][0]["streak"] == 5
+    view = await foes(screen, 4)
+    await ha.cast(1, second)
+    after = (await screen.until(lambda d: d["type"] == "state" and (d["view"].get("fell") or {}).get("beam")))["view"]
+    assert {f["id"] for f in view["foes"]} <= set(after["fell"]["ids"]) and after["foes"] == []
+    assert after["players"][0] == {"wand": "w1", "streak": 0, "step": 0, "combo": []}
+
+
+async def test_a_line_drives_them_back_once(setup, monkeypatch):
+    ha, _, screen = setup
+    await start_gate(ha, screen, monkeypatch)
+    await foes(screen, 4)
+    await ha.cast(1, "protego")
+    view = await screen.view(phase="play", note="hath driven them back!")
+    assert all(f["at"] < 0 for f in view["foes"])
+    await ha.cast(1, "protego")
+    await screen.view(phase="play", note="Thou hast conjured Protego!")
+
+
+async def test_the_gate_waits_for_wands(setup, monkeypatch):
+    ha, client, screen = setup
+    await start_gate(ha, screen, monkeypatch)
+    view = await foes(screen, 2)
+    await ha.change(link(1, "off"))
+    paused = await screen.view(phase="paused")
+    assert paused["pace"] == 0 and len(paused["foes"]) >= len(view["foes"])
+    await ha.change(link(1, "on"))
+    await screen.view(phase="play")
+    await ha.change(link(1, "off"))
+    await screen.view(phase="idle")
+    late = Screen(await client.get("/events"))
+    assert (await late.until(lambda d: d["type"] == "state"))["age"] >= 0
+
+
+async def test_a_foe_at_the_gate_waits_for_a_drawing(setup, monkeypatch):
+    ha, _, screen = setup
+    monkeypatch.setattr(gate, "LONGEST_GRACE_SECONDS", 30)
+    await ha.grip(1, True)
+    await start_gate(ha, screen, monkeypatch, crossing=0.1)
+    view = await foes(screen, 4)
+    await asyncio.sleep(0.4)
+    assert view["hearts"] == 5
+    await ha.grip(1, False)
+    await screen.until(lambda d: d["type"] == "state" and d["view"]["hearts"] < 5)
 
 
 async def test_reconnects(setup):

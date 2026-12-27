@@ -4,7 +4,7 @@ configuration:
     description: Names to show instead of the wands' own, such as the players' names.
   start_with:
     name: Start with
-    description: The game that is on when the app starts.
+    description: What is on when the app starts. The menu lets the wands choose a game.
   tries:
     name: Tries
     description: How many tries each Practice turn has.
@@ -13,15 +13,27 @@ configuration:
     description: How long Practice waits for a cast.
   skip_with_line:
     name: Skip with a straight line
-    description: Casting any straight-line spell skips the turn in Practice, or swaps your spell in Blitz.
+    description: Casting any straight-line spell skips the turn in Practice, swaps your spell in Blitz, or drives the creatures back once per wave in Hold the Gate.
   battle_steps:
     name: Battle size
     description: How many rounds it takes one beam to cross the whole screen.
   battle_seconds:
     name: Seconds per battle round
     description: How long a round lasts if nobody casts the spell.
+  gate_speed:
+    name: Hold the Gate speed
+    description: How fast the creatures come. Gentle suits younger players.
+  gate_streak:
+    name: Hold the Gate streak
+    description: How many good casts open a player's twin spell, which clears the whole screen.
   wand_effects:
     name: Light effects on the wands
     description: The wand lights up for its turn, for good and failed spells, and for winning a battle.
+  pause_automations:
+    name: Automations to turn off while playing
+    description: Entity IDs of automations that react to spells. They're turned off while the games are open, and back on after.
+  close_player:
+    name: TV to close on exit
+    description: The media player entity ID of the TV that shows the games. Exit on the menu turns it off.
 network:
   8098/tcp: Game screen for TVs and other browsers (view only, no login)

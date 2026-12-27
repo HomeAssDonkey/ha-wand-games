@@ -99,8 +99,79 @@
     }
   }
 
+  const CHOICES = {
+    practice: ["The Practice Hall", "Learn thy spells"], battle: ["Wizards' Duel", "Two race for one spell"],
+    blitz: ["Spellstorm", "Two duel without rest"], gate: ["Hold the Gate", "All stand together"], closed: ["Exit", "Leave the hall"],
+  };
+
+  function menu(v, state) {
+    say("Choose thy game", null, state.wands.some(w => w.connected) ? "Cast the spell of the game thou wouldst play" : "Awaken a wand to choose");
+    $("menu").hidden = false;
+    $("menu").replaceChildren(...v.choices.map(c => {
+      const card = document.createElement("section");
+      for (const [tag, text] of [["h2", CHOICES[c.game][0]], ["p", CHOICES[c.game][1]], ["strong", c.title]]) {
+        const part = document.createElement(tag);
+        part.textContent = text;
+        card.append(part);
+      }
+      card.className = c.game;
+      return card;
+    }));
+  }
+
+  function closed() {
+    say("Farewell!", null, "The hall sleeps. Open this page anew to wake it.");
+  }
+
+  // Each player's streak, and the twin spell once it's full.
+  function listPlayers(v) {
+    $("players").replaceChildren(...v.players.map(p => {
+      const wand = wands.get(p.wand), item = document.createElement("li"), name = document.createElement("b");
+      name.textContent = wand ? wand.name : "";
+      if (wand) name.style.color = Magic.bright(wand.color, .35);
+      const more = document.createElement("div");
+      if (p.combo.length) {
+        item.className = "ready";
+        if (wand) item.style.setProperty("--wand", Magic.bright(wand.color, .12));
+        p.combo.forEach((spell, i) => {
+          const part = document.createElement("figure"), text = document.createElement("figcaption");
+          part.innerHTML = `<svg viewBox="-8 -8 116 116"><path d="${shapes[spell.spell]}"/><circle r="6"/></svg>`;
+          const [, x, y] = shapes[spell.spell].split(" ");
+          part.querySelector("circle").setAttribute("cx", x);
+          part.querySelector("circle").setAttribute("cy", y);
+          text.textContent = spell.title;
+          part.append(text);
+          part.className = i < p.step ? "done" : i === p.step ? "next" : "";
+          more.append(part);
+        });
+      } else {
+        for (let i = 0; i < v.full; i++) {
+          const gem = document.createElement("i");
+          if (i < p.streak) gem.className = "left";
+          more.append(gem);
+        }
+      }
+      item.append(name, more);
+      return item;
+    }));
+  }
+
+  function gate(v, state) {
+    const by = wands.get(v.by), waves = n => `${n} wave${n === 1 ? "" : "s"}`;
+    const enough = state.wands.some(w => w.connected);
+    if (v.phase === "idle") say("Hold the Gate", null, (enough ? "Cast any spell to rouse the defenders" : "Awaken a wand, for the foe draweth near") + (v.best ? `. Finest stand: ${waves(v.best)}` : ""));
+    else if (v.phase === "rest") say(`Wave ${v.wave}`, null, v.wave > 1 ? "The gate still holds! Steady thy wands..." : "They come! Cast the spell each foe doth bear");
+    else if (v.phase === "paused") say(`Wave ${v.wave}`, null, "All wands have fallen silent. Awaken them!");
+    else if (v.phase === "over") say("The gate hath fallen!", null, v.record ? `A new finest stand: ${waves(v.best)}!` : `Ye reached wave ${v.wave}. Finest stand: ${waves(v.best)}`, v.record);
+    else say(`Wave ${v.wave}`, null, by ? `${by.name} ${v.note}` : v.note);
+    $("players").hidden = v.phase === "idle" || v.phase === "over";
+    listPlayers(v);
+  }
+
   // What to show in the background, and where.
   function examples(v) {
+    if (v.game === "menu") return Magic.examples(v.choices.map(c => ({ name: c.spell, path: shapes[c.spell] })), "menu", false);
+    if (v.game === "gate") return Magic.examples([], "gate", false);
     const two = v.game === "blitz";
     const list = v.spells ? v.spells.map((name, i) => ({ name, path: shapes[name], wand: v[["left", "right"][i]] }))
       : v.spell ? [{ name: v.spell, path: shapes[v.spell] }] : [];
@@ -112,16 +183,21 @@
     const v = state.view, now = JSON.stringify(v), first = before === "";
     const fighting = v.game in NAMES, last = JSON.parse(before || "{}");
     document.body.classList.toggle("battle", fighting);
+    document.body.classList.toggle("gate", v.game === "gate");
+    document.body.classList.toggle("choosing", v.game === "menu");
+    Gate.set(v.game === "gate" && state.online ? v : null, wands, state.age, shapes);
     Duel.set(fighting && state.online ? v : null, wands, first);
     if (fighting && !first && v.wins > (last.wins || 0) && wands.has(v.wand)) Magic.celebrate(wands.get(v.wand).color, v.wand);
     examples(v);
     $("left-spell").hidden = $("right-spell").hidden = true;
     $("duel").hidden = true;
+    $("menu").hidden = $("players").hidden = true;
+    $("back").hidden = !(state.online && v.phase === "idle" && v.game in CHOICES && v.game !== "closed");
     if (v.phase !== "over") $("banner").hidden = true;
     tries(0, 0);
     if (!state.online) say("Wand Games", null, "Summoning the spirits of Home Assistant...");
     else if (!state.wands.length) say("Wand Games", null, "Alas, no wands dwell in Home Assistant");
-    else ({ practice, battle, blitz: battle })[v.game](v, state, now !== before);
+    else ({ practice, battle, blitz: battle, gate, menu, closed })[v.game](v, state, now !== before);
     before = now;
   }
 
@@ -133,7 +209,7 @@
   }
 
   function drawn(message) {
-    if (message.new && wands.has(message.wand)) Magic.begin(wands.get(message.wand));
+    if (message.new && wands.has(message.wand)) Magic.begin(wands.get(message.wand), [...wands.keys()].indexOf(message.wand));
     if (message.points) Magic.draw(message.wand, message.points);
     if (message.done) Magic.end(message.wand);
   }

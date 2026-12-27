@@ -2,6 +2,14 @@
 
 The app finds your wands by itself, through the entities that the Magic Caster Wand integration makes.
 
+## The menu
+
+Every game on the menu has a spell. Cast it with any wand to choose that game. **Exit** closes the games.
+
+A straight line on a game's opening screen goes back to the menu. To leave in the middle of a game, use a button (see "Choose the game").
+
+The games open when a screen loads the page. They close with Exit, or when no screen has shown them for 30 seconds. After Exit, load the page again to play.
+
 ## Practice
 
 The screen calls it The Practice Hall.
@@ -33,28 +41,45 @@ The screen calls it Spellstorm. It's a battle where nobody waits. Each player ge
 
 A straight line swaps your spell for another one without moving your beam. It ends if nobody draws anything for a minute.
 
+## Hold the Gate
+
+All the wands defend the castle together.
+
+1. Cast any spell to begin. Other wands join by casting.
+2. Every creature carries a spell. Cast it with any wand, and the creature is gone.
+3. A creature that reaches the gate takes one of its five hearts. It waits while someone is still drawing.
+4. After each wave comes a short rest. Then the next wave is faster, with more and harder spells.
+
+**Streaks:** every good cast fills one gem under your name, and a miss takes one away. When all are full, you get a twin spell. Cast its two spells in order, and a white beam goes through every creature at once. It stays yours until you use it, and you can banish other creatures in between.
+
+A straight line drives all the creatures back a little, once in each wave.
+
 ## Choose the game
 
-The app starts with the game in its **start_with** setting. To change it while it runs, fire a `wand_games_command` event from an automation, for example when a button is pressed:
+The app starts with the menu, or with the game in its **start_with** setting. To change it without a wand, fire a `wand_games_command` event from an automation, for example when a button is pressed:
 
 ```yaml
 actions:
   - event: wand_games_command
     event_data:
-      game: next
+      game: menu
 ```
 
-`game` can be `practice`, `battle`, `blitz`, or `next` to go to the next one. Changing the game ends the one being played.
+`game` can be `menu`, `practice`, `battle`, `blitz`, `gate`, or `closed` to close the games. Changing the game ends the one being played.
 
 ## Settings
 
 - **names:** a name to show for a wand, such as a player's. `wand` is the wand's name as the app shows it. Leave the list empty to show the wands' own names.
-- **start_with:** the game that is on when the app starts.
+- **start_with:** what is on when the games open: the menu, or one game.
 - **tries:** how many tries each Practice turn has.
 - **seconds_per_try:** how long Practice waits for a cast.
-- **skip_with_line:** whether a straight line skips a turn in Practice, or a spell in Blitz.
+- **skip_with_line:** whether a straight line skips a turn in Practice or a spell in Blitz, or drives the creatures back in Hold the Gate.
 - **battle_steps:** how many rounds it takes one beam to cross the whole screen. Fewer makes shorter battles.
 - **battle_seconds:** how long a Battle round lasts if nobody casts the spell. Blitz ends after twice this long with no drawing.
+- **gate_speed:** how fast the creatures come in Hold the Gate: `gentle`, `normal` or `fierce`.
+- **gate_streak:** how many good casts open a twin spell in Hold the Gate.
+- **pause_automations:** the entity IDs of automations that react to spells, one on each line. The app turns off the ones that are on while the games are open, and turns the same ones back on after. Don't list automations that connect the wands.
+- **close_player:** the media player of the TV that shows the games. Exit on the menu turns it off. Leave it empty to leave the TV alone.
 - **wand_effects:** whether the wands light up. A good spell shoots up the wand in its own color, a failed one flashes red three times, and the winner of a battle gets a rainbow and a buzz.
 
 ## Show it on a screen
@@ -70,5 +95,7 @@ The port has no login. Anyone on your network can see the page, which shows wand
 - **"Summoning the spirits of Home Assistant":** the app can't reach Home Assistant. It retries every 5 seconds. The app's log says why.
 - **"No wands dwell in Home Assistant":** check that the wand integration is set up and its **Cast result** entities are enabled, then restart the app.
 - **Spells work, but there is no glowing ink:** check that the wand's **Spell canvas** camera is enabled.
+- **"The hall sleeps":** the games are closed. Load the page again.
+- **Automations stayed off:** the app turns them back on when it starts, so start it again. If you removed the app while the games were open, turn them on by hand.
 - **A wand is "slumbering" or "silent":** it isn't connected.
 - **Wands show, but no spells:** check that the wand is connected and its Spell Tracking is on.

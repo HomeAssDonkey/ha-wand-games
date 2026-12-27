@@ -5,6 +5,7 @@ import random
 
 
 SKIP_SPELLS = {"impedimenta", "protego", "serpensortia"}  # Straight lines.
+IDLE_SECONDS = 120.0  # A game that nobody starts goes back to the menu.
 
 
 def title(spell):
@@ -14,6 +15,10 @@ def title(spell):
 def misfire(cast):
     """What the screen says about a wrong or unclear spell."""
     return f"Thou hast conjured {title(cast)}!" if cast else "The spell hath fizzled!"
+
+
+class BackToMenu(Exception):
+    """Ends a game that is waiting to start."""
 
 
 class Game:
@@ -48,6 +53,13 @@ class Game:
             return await asyncio.wait_for(self.casts.get(), seconds)
         except TimeoutError:
             return None
+
+    async def opening_cast(self):
+        """The next cast while the game waits to start. A straight line, or a long quiet, leaves for the menu."""
+        made = await self.next_cast(IDLE_SECONDS)
+        if made is None or made[1] in SKIP_SPELLS:
+            raise BackToMenu
+        return made
 
     def next_spell(self):
         """Random order, with no repeats until every spell has had a turn."""

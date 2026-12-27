@@ -11,9 +11,12 @@ from pathlib import Path
 from aiohttp import ClientError, ClientSession, ClientTimeout, web
 
 import battle
+import gate
+import house
 import ink
+import menu
 import practice
-from game import title
+from game import BackToMenu, title
 
 HA_URL = os.environ.get("HA_WS_URL", "ws://supervisor/core/websocket")
 API_URL = os.environ.get("HA_API_URL", "http://supervisor/core/api")
@@ -23,14 +26,16 @@ OPTIONS_FILE = Path(os.environ.get("OPTIONS_FILE", "/data/options.json"))
 WEB = Path(__file__).parent / "web"
 RETRY_SECONDS = 5
 KEEPALIVE_SECONDS = 15
+EMPTY_SECONDS = 30  # Without any screen for this long, the games close.
 CAST_TYPES = {"recognized", "not_recognized"}
 CAST_SUFFIX = "_cast_result"
 LONGEST_CAST_SECONDS = 40
 SHAPE_SIZE = 80  # Longest side of the shapes in shapes.json.
 USUAL_DRAWING = 240  # Longest side of a usual drawing, in millimeters.
 DEFAULTS = {"names": [], "tries": 3, "seconds_per_try": 20, "skip_with_line": True, "wand_effects": True,
-            "start_with": "practice", "battle_steps": 5, "battle_seconds": 30}
-GAMES = {game.name: game for game in (practice.Practice, battle.Battle, battle.Blitz)}
+            "start_with": "menu", "battle_steps": 5, "battle_seconds": 30, "gate_speed": "normal", "gate_streak": 5,
+            "pause_automations": [], "close_player": ""}
+GAMES = {game.name: game for game in (menu.Closed, menu.Menu, practice.Practice, battle.Battle, battle.Blitz, gate.Gate)}
 COMMAND_EVENT = "wand_games_command"
 COLORS = {
     "white": (255, 255, 255), "red": (255, 0, 0), "green": (0, 255, 0), "blue": (0, 0, 255),
@@ -111,13 +116,15 @@ class Hub:
         self.names = {n["wand"].strip().casefold(): n["name"].strip() for n in options["names"]}
         self.online = False
         self.wands = {}
-        self.view = {"game": options["start_with"], "phase": "idle"}
+        self.view = {"game": menu.CLOSED, "phase": "idle"}
+        self.shown = time.monotonic()  # When the view last changed.
         self.screens = set()
         self.requests = asyncio.Queue()
         self.session = None
         self.shapes = shapes
         self.game = None
         self.playing = None  # The task that runs the game.
+        self.house = house.House(options["pause_automations"], OPTIONS_FILE.with_name("paused.json"), API_URL, HA_TOKEN)
 
     # Which game is on
 
@@ -126,14 +133,42 @@ class Hub:
         self.game = GAMES[name](self, self.shapes, self.options)
         self.playing = asyncio.create_task(self.game.run())
         self.playing.add_done_callback(self._game_ended)
+        self.house.play(name != menu.CLOSED)
         log.info("Playing %s", name)
+
+    def open(self):
+        """Someone loaded the page."""
+        if self.game.name == menu.CLOSED:
+            self.play(self.options["start_with"])
+        self.check_screens_later()
+
+    def check_screens_later(self):
+        asyncio.get_running_loop().call_later(EMPTY_SECONDS, self._check_screens)
+
+    def _check_screens(self):
+        if not self.screens and self.game.name != menu.CLOSED and not self.house.session.closed:
+            self.play(menu.CLOSED)
+
+    def _choose(self, name):
+        """The menu's choice."""
+        self.play(name)
+        player = self.options["close_player"]
+        if name == menu.CLOSED and player:
+            self.requests.put_nowait({"type": "call_service", "domain": "media_player", "service": "turn_off",
+                                      "target": {"entity_id": player}})
 
     def stop(self):
         if self.playing:
             self.playing.cancel()
 
     def _game_ended(self, task):
-        if not task.cancelled() and task.exception():
+        if task.cancelled() or self.playing is not task:
+            return
+        if isinstance(task.exception(), BackToMenu):
+            self.play("menu")
+        elif not task.exception():
+            self._choose(task.result())
+        else:
             log.error("The game stopped", exc_info=task.exception())
             asyncio.get_running_loop().call_later(5, self._restart, task)
 
@@ -143,11 +178,10 @@ class Hub:
 
     def command(self, data):
         """An automation asked for something."""
-        names = list(GAMES)
         if data.get("game") in GAMES:
             self.play(data["game"])
         elif data.get("game") == "next":
-            self.play(names[(names.index(self.game.name) + 1) % len(names)])
+            self.play("menu")  # What a button did before there was a menu.
         else:
             log.warning("Unknown command: %s", data)
 
@@ -155,6 +189,7 @@ class Hub:
 
     def snapshot(self):
         return {"type": "state", "online": self.online, "view": self.view,
+                "age": round(time.monotonic() - self.shown, 3),
                 "wands": [w.public() for w in self.wands.values()]}
 
     def send(self, message):
@@ -190,8 +225,23 @@ class Hub:
         return wand.released if wand else 0.0
 
     def show(self, view):
-        self.view = view
+        self.view, self.shown = view, time.monotonic()
         self.publish()
+
+    def record(self, game, score=0):
+        """The best score ever in a game, after counting this one."""
+        file = OPTIONS_FILE.with_name("records.json")
+        try:
+            records = json.loads(file.read_text())
+        except (OSError, ValueError):
+            records = {}
+        if score > records.get(game, 0):
+            records[game] = score
+            try:
+                file.write_text(json.dumps(records))
+            except OSError as err:
+                log.warning("Couldn't save the record: %s", err)
+        return records.get(game, 0)
 
     def learn_size(self, wand_id, _spell):
         """Fit the wand's next drawing to the example, going by this good one."""
@@ -347,12 +397,21 @@ def champion_lights(color):
     return [*steps, *whole(OFF, 800), {"delay": 800}, "clear"]
 
 
+def beam_lights(color):
+    """The white beam: the wand fills with its own color, then blazes white and buzzes."""
+    steps = ["clear"]
+    for group in GROUPS:
+        steps += [light(group, color, 100), {"delay": 110}]
+    return [*steps, {"buzz": 400}, *whole(WHITE, 80), {"delay": 1100}, *whole(OFF, 700), {"delay": 700}, "clear"]
+
+
 EFFECTS = {
     "turn": turn_lights,
     "good": good_lights,
     "miss": lambda color: miss_lights(),
     "miss, try again": miss_lights,
     "champion": champion_lights,
+    "beam": beam_lights,
 }
 
 
@@ -382,7 +441,7 @@ async def listen(hub, session):
                     if not data["success"]:
                         if data["id"] < 4:
                             raise PermissionError(f"Home Assistant refused a request: {data['error']['message']}")
-                        log.warning("A wand's light effect failed: %s", data["error"]["message"])
+                        log.warning("Home Assistant couldn't do something: %s", data["error"]["message"])
                     elif data["id"] == 2:
                         hub.load(data["result"])
                         log.info("Connected to Home Assistant, %d wands found", len(hub.wands))
@@ -409,7 +468,8 @@ async def keep_listening(hub):
             await asyncio.sleep(RETRY_SECONDS)
 
 
-async def page(_request):
+async def page(request):
+    request.app[HUB].open()
     return web.FileResponse(WEB / "index.html", headers={"Cache-Control": "no-cache"})
 
 
@@ -438,6 +498,7 @@ async def events(request):
         pass
     finally:
         hub.screens.discard(queue)
+        hub.check_screens_later()
     return response
 
 
@@ -460,14 +521,22 @@ def make_app():
     app.router.add_static("/web", WEB)
 
     async def background(_app):
-        hub.play(hub.options["start_with"])
-        tasks = [asyncio.create_task(keep_listening(hub))]
+        hub.play(menu.CLOSED)
+        hub.house.session = ClientSession()
+        tasks = [asyncio.create_task(keep_listening(hub)), asyncio.create_task(hub.house.keep())]
         yield
         hub.stop()
         tasks += [w.drawing for w in hub.wands.values() if w.drawing]
         for task in tasks:
             task.cancel()
         await asyncio.gather(*tasks, return_exceptions=True)
+        hub.house.play(False)
+        try:
+            async with asyncio.timeout(3):
+                await hub.house.settle()
+        except (ClientError, OSError, ValueError):
+            pass  # The next start turns them back on.
+        await hub.house.session.close()
 
     app.cleanup_ctx.append(background)
     return app

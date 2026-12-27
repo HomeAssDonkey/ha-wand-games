@@ -8,7 +8,8 @@ beams meet, a win pushes the other beam back. The duel is won at the far side.
 
 import asyncio
 
-from game import SKIP_SPELLS, Game, misfire, title
+import game
+from game import SKIP_SPELLS, BackToMenu, Game, misfire, title
 
 READY_SECONDS = 3.0
 RESULT_SECONDS = 3.2
@@ -65,8 +66,14 @@ class Battle(Game):
         self.sides, self.reach = [], [0, 0]
         self.forget_casts()
         self._show("idle")
+        clock = asyncio.get_running_loop().time
+        limit = clock() + game.IDLE_SECONDS
         while len(self.sides) < 2:
             made = await self.next_cast(1.0)
+            if made:
+                limit = clock() + game.IDLE_SECONDS
+            if clock() > limit or (made and made[1] in SKIP_SPELLS):
+                raise BackToMenu
             still_here = [w for w in self.sides if w in self.table.connected()]
             if still_here != self.sides:
                 self.sides = still_here
