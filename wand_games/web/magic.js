@@ -12,7 +12,10 @@ const Magic = (() => {
   let strokes = [], sparks = [], layout = "one", slots = [], last = performance.now(), slow = 0;
 
   // Where the examples go. A battle needs room for its beams, and in a blitz each wand has its own side.
+  // Ink normally starts where the example does. Where there is none for it, each wand gets its own spot.
   const LAYOUTS = {
+    menu: { wide: .13, high: .26, y: .47, x: [.12, .31, .5, .69, .88], ink: { x: [.38, .5, .62], y: .62, size: 2.2 } },
+    gate: { wide: .3, high: .34, y: .5, x: [.5], ink: { x: [.42, .55, .68], y: .5, size: .7 }, hold: .3 },
     one: { wide: .5, high: .54, y: .475, x: [.5] },
     battle: { wide: .5, high: .46, y: .435, x: [.5] },
     blitz: { wide: .27, high: .42, y: .4, x: [.325, .675] },
@@ -184,7 +187,7 @@ const Magic = (() => {
 
   // What the beams of a battle are drawn with.
   const tools = {
-    ctx, glowAt, spark,
+    ctx, glowAt, spark, measure,
     get width() { return width; }, get height() { return height; }, get unit() { return unit; }, get detail() { return detail; },
     // A place on a side's example, from 0 at its start to 1 at its end.
     spot(part, side) {
@@ -202,6 +205,7 @@ const Magic = (() => {
     ctx.globalCompositeOperation = "source-over"; ctx.globalAlpha = 1;
     ctx.clearRect(0, 0, width, height);
     for (const slot of slots) drawExample(slot, now);
+    Gate.draw(tools, now, step);
     drawInk(now, step);
     Duel.draw(tools, now, step);
     drawSparks(step);
@@ -231,13 +235,15 @@ const Magic = (() => {
       for (const s of slots) s.dim = dim;
       if (!same) place();
     },
-    begin(wand) {
+    begin(wand, number = 0) {
       strokes = strokes.filter(s => s.wand !== wand.id);
-      const slot = slots.find(s => !s.wand || s.wand === wand.id);
-      if (slots.length && !slot) return;  // Not in this duel.
+      const { ink, hold } = LAYOUTS[layout];
+      const slot = ink ? null : slots.find(s => !s.wand || s.wand === wand.id);
+      if (!ink && slots.length && !slot) return;  // Not in this duel.
       // One millimeter of wand is the same size for the whole stroke, and it starts where the example starts.
-      const size = unit / wand.scale, [x, y] = slot ? slot.at(slot.points[0]) : [width / 2, height * .45];
-      strokes.push({ wand: wand.id, points: [], shown: 0, alpha: 1, hold: HOLD, at: p => [x + p[0] * size, y + p[1] * size],
+      const size = unit * (ink ? ink.size : 1) / wand.scale;
+      const [x, y] = slot ? slot.at(slot.points[0]) : ink ? [width * ink.x[number % ink.x.length], height * ink.y] : [width / 2, height * .45];
+      strokes.push({ wand: wand.id, points: [], shown: 0, alpha: 1, hold: hold || HOLD, at: p => [x + p[0] * size, y + p[1] * size],
         glow: bright(wand.color, .12), core: bright(wand.color, .82) });
     },
     draw(id, points) { const s = strokes.find(s => s.wand === id && !s.done); if (s) s.points.push(...points); },

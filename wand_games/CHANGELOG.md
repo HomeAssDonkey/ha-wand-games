@@ -2,6 +2,17 @@
 
 Newest first.
 
+## 0.4.0
+
+- **Hold the Gate.** All the wands defend a castle together. Creatures creep toward the gate, each with a spell, and any wand can banish any of them by casting it. The waves get faster and the spells harder. Five hits and the gate falls. The best wave is remembered.
+- **Streaks and the white beam.** Good casts fill a player's streak in Hold the Gate. A full streak opens a twin spell: cast both of its spells, and a white beam goes through every creature at once.
+- **A menu.** Every game has a spell, and any wand picks a game by casting it. A straight line on a game's opening screen leads back to the menu, and so do two minutes of quiet.
+- **Exit** on the menu closes the games, and can turn off the TV.
+- **Automations rest while you play.** List the automations that react to spells, and the app turns them off while the games are open and back on after.
+- **`game: next` now opens the menu,** so a button that used to change the game goes to the menu instead.
+- **New settings:** `gate_speed`, `gate_streak`, `pause_automations` and `close_player`.
+  After updating: set `start_with` to `menu` if it still names a game, fill in `pause_automations` and `close_player`, and reload any screen that shows the app.
+
 ## 0.3.0
 
 - **Battle mode.** The first two wands to cast a spell duel. A spell comes up, and the first to cast it wins the round and grows a beam of fire, frost or lightning from their side. When the beams meet they clash in a mix of both colors, and each win pushes the other back. Reach the far side to win, and your name goes up on a banner.

@@ -16,7 +16,7 @@ class Practice(Game):
         while True:
             self.show("idle")
             self.forget_casts()
-            await self.casts.get()
+            await self.opening_cast()
             while await self._round(self.next_spell()):
                 pass
 

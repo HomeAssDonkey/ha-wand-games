@@ -7,6 +7,9 @@ A Home Assistant app that turns Magic Caster Wands into games on a TV or any bro
 - **Practice** shows a spell, traces the motion with a small light, and gives every wand a turn at drawing it in glowing ink.
 - **Battle** is a duel. Two wands race to cast the same spell, and beams of fire, frost or lightning push each other across the screen.
 - **Blitz** is a faster duel. Each side has its own spells, and the next one comes up as soon as the last one is cast.
+- **Hold the Gate** is for everyone together. Creatures creep toward the castle, each with a spell, and any wand can banish any of them. A streak of good casts opens a twin spell that sends a white beam through them all.
+
+The wands choose a game from a menu, and Home Assistant's own spell automations can rest while the games are open.
 
 More games are planned.
 
