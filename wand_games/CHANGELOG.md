@@ -2,6 +2,12 @@
 
 Newest first.
 
+## 0.4.1
+
+- **The games exit when every wand is disconnected** for a minute, the same as Exit on the menu: the automations come back on and the TV closes. If no wand connects at all, they exit five minutes after opening.
+- The TV is now only turned off if it's still showing the games.
+  After updating: nothing to set.
+
 ## 0.4.0
 
 - **Hold the Gate.** All the wands defend a castle together. Creatures creep toward the gate, each with a spell, and any wand can banish any of them by casting it. The waves get faster and the spells harder. Five hits and the gate falls. The best wave is remembered.

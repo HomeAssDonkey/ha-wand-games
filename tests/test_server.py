@@ -356,6 +356,27 @@ async def test_automations_rest_while_the_games_are_open(setup, monkeypatch):
     await until(lambda: ha.automations["automation.a"] == "on")
 
 
+async def test_exits_when_every_wand_is_gone(setup, monkeypatch):
+    ha, client, screen = setup
+    monkeypatch.setattr(server, "GONE_SECONDS", 0.3)
+    await until(lambda: ha.automations["automation.a"] == "off")
+    await asyncio.sleep(1.1)  # The watch notices the connected wand and the new limit.
+    await ha.change(link(1, "off"))
+    await asyncio.sleep(0.1)
+    await ha.change(link(1, "on"))  # Only a short drop.
+    await asyncio.sleep(0.5)
+    assert screen.seen[-1]["view"]["game"] != "closed" and not any(c["service"] == "turn_off" for c in ha.calls)
+    await ha.change(link(1, "off"))
+    await screen.view(game="closed")
+    await until(lambda: ha.automations["automation.a"] == "on" and any(c["service"] == "turn_off" for c in ha.calls))
+    await client.get("/")
+    await screen.view(game="practice")
+    await asyncio.sleep(0.6)  # Opened without wands, there is more time to connect one.
+    assert (await (await client.get("/health")).json())["online"]
+    monkeypatch.setattr(server, "NEVER_SECONDS", 0.3)
+    await screen.view(game="closed")
+
+
 async def test_automations_come_back_after_a_crash(tmp_path):
     file = tmp_path / "paused.json"
     file.write_text('["automation.a"]')

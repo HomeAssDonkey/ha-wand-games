@@ -27,6 +27,8 @@ WEB = Path(__file__).parent / "web"
 RETRY_SECONDS = 5
 KEEPALIVE_SECONDS = 15
 EMPTY_SECONDS = 30  # Without any screen for this long, the games close.
+GONE_SECONDS = 60  # The games also close when every wand has been gone for this long...
+NEVER_SECONDS = 300  # ...or when none has connected this long after opening.
 CAST_TYPES = {"recognized", "not_recognized"}
 CAST_SUFFIX = "_cast_result"
 LONGEST_CAST_SECONDS = 40
@@ -151,9 +153,32 @@ class Hub:
 
     def _choose(self, name):
         """The menu's choice."""
-        self.play(name)
+        if name == menu.CLOSED:
+            self.exit()
+        else:
+            self.play(name)
+
+    async def watch_wands(self):
+        """Exit when all the wands are gone. A short drop is normal, so they get time to come back."""
+        seen, alone = False, None
+        while True:
+            await asyncio.sleep(min(1, GONE_SECONDS / 4))
+            now = time.monotonic()
+            if self.game.name == menu.CLOSED:
+                seen, alone = False, None
+            elif self.connected() or not self.online:  # Without Home Assistant, nobody knows.
+                seen, alone = seen or self.online, None
+            else:
+                alone = alone or now
+                if now - alone > (GONE_SECONDS if seen else NEVER_SECONDS):
+                    log.info("All the wands are gone")
+                    self.exit()
+
+    def exit(self):
+        """Close the games, and the TV if it's still showing them."""
+        self.play(menu.CLOSED)
         player = self.options["close_player"]
-        if name == menu.CLOSED and player:
+        if player and self.screens:
             self.requests.put_nowait({"type": "call_service", "domain": "media_player", "service": "turn_off",
                                       "target": {"entity_id": player}})
 
@@ -523,7 +548,8 @@ def make_app():
     async def background(_app):
         hub.play(menu.CLOSED)
         hub.house.session = ClientSession()
-        tasks = [asyncio.create_task(keep_listening(hub)), asyncio.create_task(hub.house.keep())]
+        tasks = [asyncio.create_task(keep_listening(hub)), asyncio.create_task(hub.house.keep()),
+                 asyncio.create_task(hub.watch_wands())]
         yield
         hub.stop()
         tasks += [w.drawing for w in hub.wands.values() if w.drawing]
